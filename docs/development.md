@@ -11,6 +11,12 @@ desktop/bin/test
 
 The Linux suite uses synthetic clipboard fixtures, an isolated headless Sway compositor and loopback HTTP. It also runs the installer with a temporary home, mocked Tailscale and mocked systemctl. The Qt suite runs offscreen. Local timings exclude iOS conversion and the real network.
 
+## Windows and Mac installers
+
+Run **Desktop packages** from GitHub Actions on the commit to release. The workflow builds a per-user Inno Setup installer for Windows x64 and separate disk images for Apple silicon and Intel. It runs the clipboard tests and launches each packaged app with `--smoke-test` to check QR setup and bundled files. The test uses a temporary pairing ticket and needs no Tailscale account.
+
+Download the three workflow artifacts and extract them before publishing. Verify that the workflow commit matches the release tag and compare the public installer hashes to the original files. The current workflow produces unsigned Windows installers and ad hoc signed Mac apps without notarization.
+
 ## Android build
 
 On Linux with a JDK 17 on PATH, `zip` and the Android SDK, set `ANDROID_HOME` and install SDK platform 35 and build tools 35.0.0. Run `android/build-apk`. It compiles the Java sources and resources, aligns the APK, and signs and verifies `android/build/Clipbridge.apk`. The local testing key is generated in `~/.android/clipbridge-local.p12`. Keep it private for future updates. This build is for personal testing.

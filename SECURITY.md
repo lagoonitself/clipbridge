@@ -8,7 +8,7 @@ A Windows or Mac host can invite additional desktops. For two minutes, the first
 
 The Android app stores the pairing URL in private preferences. The receiver runs with a notification and polls while unlocked. It can replace a phone copy you have not sent yet. Sending requires opening the foreground transfer window. Received images use private cache files shared via read-only clipboard URIs. A cached picture may remain until the next picture, cache removal or uninstall. Forgetting the computer removes the saved URL. Clear app storage to remove cached files too.
 
-Windows and Mac store additional desktop keys in `desktops.json` and client credentials in `join.json` in the state directory. To revoke access, close the host and use `host.py --reset` on the host. Reset joined clients and re-pair trusted devices. Closing a client alone leaves its key valid.
+Windows and Mac store additional desktop keys in `desktops.json` and client credentials in `join.json` in the state directory. To revoke access, close the host and reopen it and choose **Forget all devices** (from source, use `host.py --reset`). Reset joined clients and re-pair trusted devices. Closing a client alone leaves its key valid.
 
 ## What crosses the network
 
@@ -28,6 +28,6 @@ The service can read and replace the clipboard while the desktop session is avai
 
 **Never publish your configured shortcut, pairing QR, private URL or a screenshot of its first Text field.** The signed shortcut here has a blank URL. RoutineHub HubSign signed the generic template. Signing is not part of normal syncing.
 
-If a key leaks or you replace a phone, delete the old bookmark or shortcut. On Windows and Mac, close the host, run the launch command with `--reset` and pair again. On Linux, run `./clipbridge uninstall --purge` and then `./clipbridge install`. Replace the phone shortcut’s first Text field with the new sync URL. Remove stale shortcuts and revoke lost devices in Tailscale.
+If a key leaks or you replace a phone, delete the old bookmark or shortcut. On Windows and Mac, reopen Clipbridge, choose **Forget all devices** and pair again. On Linux, run `./clipbridge uninstall --purge` and then `./clipbridge install`. Replace the phone shortcut’s first Text field with the new sync URL. Remove stale shortcuts and revoke lost devices in Tailscale.
 
 Report security issues privately through GitHub’s **Security → Report a vulnerability** option when available. Never attach a live key or private clipboard data.

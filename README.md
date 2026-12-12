@@ -13,13 +13,28 @@ The Windows, Mac and Android apps are experimental. Linux on Wayland supports th
 
 **Automatic sharing includes passwords, screenshots and verification codes.** A new copy can overwrite unsent content. Only link trusted personal devices. Close the desktop host to stop sharing. See [privacy and revocation](SECURITY.md).
 
+## Downloads
+
+[Windows x64 installer](https://github.com/lagoonitself/clipbridge/releases/download/desktop-v0.1/Clipbridge-Windows-x64-Setup.exe) · [Mac with Apple silicon](https://github.com/lagoonitself/clipbridge/releases/download/desktop-v0.1/Clipbridge-macOS-Apple-Silicon.dmg) · [Mac with Intel](https://github.com/lagoonitself/clipbridge/releases/download/desktop-v0.1/Clipbridge-macOS-Intel.dmg) · [Android APK](https://github.com/lagoonitself/clipbridge/releases/download/android-v0.1/Clipbridge.apk)
+
+These prereleases include the required application libraries. The Windows installer is unsigned and the Mac apps lack Developer ID signing and notarization. Your operating system may warn or block installation. See the [desktop release notes](https://github.com/lagoonitself/clipbridge/releases/tag/desktop-v0.1).
+
 ## Before you start
 
 Install [Tailscale](https://tailscale.com/download) on all devices and sign in to the same network. Allow the phone and invited computers to reach the host on TCP 8732 through Tailscale. Keep the computer awake and logged in. No router port forwarding is needed.
 
-Download or clone this repository and open a terminal in its root directory. Choose your computer below. After scanning the QR, follow the [Android](#android) or [iPhone](#iphone) steps.
+Choose your computer below. Linux users and developers running from source should clone this repository and open a terminal in its root directory. After scanning the QR, follow the [Android](#android) or [iPhone](#iphone) steps.
 
 ## Windows and Mac
+
+On Windows, run the downloaded installer and open Clipbridge from Start. On Mac, open the disk image, drag Clipbridge into Applications and launch it there. Check **Apple menu → About This Mac** if you’re unsure which download to use. An Apple M-series chip means Apple silicon.
+
+Choose **Connect a phone**, select the phone by name and Tailscale IP, then scan the QR within 15 minutes. Use **Show setup QR** to reopen pairing. Minimize the window while sharing. Close the app to stop. Choose **Forget all devices** at startup to revoke saved keys.
+
+For [computer-to-computer sync](#automatic-windows-and-mac-sync), you can skip phone setup.
+
+<details>
+<summary>Optional developer setup from source</summary>
 
 Install Python 3.12 and check that `tailscale status` works. On Mac, the launcher also checks the standard Tailscale app location. On Windows, run in PowerShell.
 
@@ -39,14 +54,16 @@ python3.12 -m venv .venv
 
 Select your phone by name and Tailscale IP. Scan the QR within 15 minutes. Minimize the window and keep the terminal open while sharing. Closing the window stops access. On subsequent launches, run just the last command. Use **Show setup QR** to reopen setup. To change phones or revoke a key, close the host, repeat the launch command with `--reset` appended, then launch again.
 
+</details>
+
 ### Automatic Windows and Mac sync
 
-1. Pick one computer to host. Use the normal launch command above if you also want a phone. Without a phone, append `--desktop-only` to the launch command each time.
-2. Prepare Python and dependencies on the other computer too. Check its Tailscale IPv4. On the host, click **Invite a computer for automatic sync** and select that exact IP.
-3. Within two minutes launch Clipbridge on the invited computer with `--join` appended to its launch command, then enter the host’s Tailscale IPv4. For example, on Mac run `.venv/bin/python host.py --join`. On Windows run `.\.venv\Scripts\python.exe host.py --join`. Continue using `--join` on subsequent launches. Repeat for additional computers.
+1. Pick one computer as the host. Choose **Connect a phone** if you want a phone too, or **Host computers only** (from source, append `--desktop-only`).
+2. Check the other computer’s Tailscale IPv4. On the host, click **Invite a computer for automatic sync** and select that exact IP.
+3. Within two minutes open Clipbridge on the invited computer and choose **Join a computer** (from source, append `--join`). Enter the host’s Tailscale IPv4. Continue choosing **Join a computer** on subsequent launches. Repeat for additional computers.
 4. Keep both windows running. Wait for **Sharing new copies automatically** and copy a new item on either computer. Try pasting after a second or two. A paired Android phone with automatic receive enabled follows the host too.
 
-Connecting establishes a baseline. Existing contents are left in place. The latest distinct item wins between polls. If two computers change before a poll, Clipbridge leaves both copies in place. Copy a different item and then the one you want to share. To remove all saved pairings, close the host and run it with `--reset`. Reset previously joined clients before pairing again.
+Connecting establishes a baseline. Existing contents are left in place. The latest distinct item wins between polls. If two computers change before a poll, Clipbridge leaves both copies in place. Copy a different item and then the one you want to share. To remove all saved pairings, reopen the host and choose **Forget all devices** (from source, append `--reset`). Reset previously joined clients before pairing again.
 
 ## Linux on Wayland
 
@@ -68,7 +85,7 @@ From the repository directory, run `./clipbridge install` as your regular deskto
 
 ### Android app (Android 10 or newer)
 
-1. Install the locally built **Clipbridge.apk** on your phone. [Build instructions](docs/development.md#android-build) are available for a fresh checkout. Keep Tailscale connected.
+1. Install [Clipbridge.apk](https://github.com/lagoonitself/clipbridge/releases/download/android-v0.1/Clipbridge.apk) on your phone. [Build instructions](docs/development.md#android-build) are available for a fresh checkout. Keep Tailscale connected.
 2. Scan the computer’s setup QR, tap **Copy private URL**, then open Clipbridge. Paste that URL and tap **Pair computer**.
 3. Tap **Start automatic receive** and allow notifications. Wait until the notification shows it’s receiving. Copy a new item on your computer, then paste it into an Android app. The receiver checks every two seconds while the screen is on and unlocked. To fetch existing content immediately use **Receive once**.
 4. To send back, add the Clipbridge widget to your home screen or **Send to computer** to Quick Settings. Copy text or a compatible image and tap the widget or tile. A brief foreground window reads the clipboard. This replaces the computer clipboard and propagates to joined computers.
