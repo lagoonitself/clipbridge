@@ -9,10 +9,12 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote_to_bytes
+from urllib.parse import quote, unquote_to_bytes
 
 import devices
+import files
 import images
+import wayland_clip
 from sync_clip import Sync
 
 lock = threading.Lock()
@@ -44,22 +46,16 @@ def key():
     return token
 
 
-def read_desktop():
-    if clipboard is not None:
-        return clipboard.read()
+def _wl_list_types():
     listing = subprocess.run(["wl-paste", "--list-types"], capture_output=True, timeout=3)
     if listing.returncode:
         if b"Nothing is copied" in listing.stderr:
-            return "text", b""
+            return None
         raise OSError("Could not query clipboard")
-    types = listing.stdout.decode(errors="replace").splitlines()
-    mime = next((m for m in IMAGE_MIMES if m in types), "text")
-    if mime == "text":
-        limit = LIMIT
-    elif mime == "image/png":
-        limit = images.WAYLAND_PNG_LIMIT
-    else:
-        limit = images.IMAGE_LIMIT
+    return listing.stdout.decode(errors="replace").splitlines()
+
+
+def _wl_paste_mime(mime, limit):
     with subprocess.Popen(
         ["wl-paste", "-n", "-t", mime],
         stdout=subprocess.PIPE,
@@ -74,12 +70,67 @@ def read_desktop():
                 raise OverflowError
             if proc.wait():
                 raise OSError("Clipboard read failed")
-            if mime != "text":
-                return "image", data
-            data.decode()
-            return "text", data
+            return data
         finally:
             timer.cancel()
+
+
+def read_desktop():
+    if clipboard is not None:
+        return clipboard.read()
+    types = _wl_list_types()
+    if types is None:
+        return "text", b""
+    mime = next((m for m in IMAGE_MIMES if m in types), "text")
+    if mime == "text":
+        limit = LIMIT
+    elif mime == "image/png":
+        limit = images.WAYLAND_PNG_LIMIT
+    else:
+        limit = images.IMAGE_LIMIT
+    data = _wl_paste_mime(mime, limit)
+    if mime != "text":
+        return "image", data
+    data.decode()
+    return "text", data
+
+
+def read_desktop_item():
+    if clipboard is not None:
+        kind, data = clipboard.read()
+        return kind, data, None
+    types = _wl_list_types()
+    if types is None:
+        return "text", b"", None
+    img_mime = next((m for m in IMAGE_MIMES if m in types), None)
+    if img_mime is not None:
+        limit = images.WAYLAND_PNG_LIMIT if img_mime == "image/png" else images.IMAGE_LIMIT
+        return "image", _wl_paste_mime(img_mime, limit), None
+    for uri_mime, gnome_fmt in (
+        ("text/uri-list", False),
+        ("x-special/gnome-copied-files", True),
+    ):
+        if uri_mime in types:
+            try:
+                uri_raw = _wl_paste_mime(uri_mime, 64 * 1024)
+            except (OSError, OverflowError):
+                continue
+            path = wayland_clip.parse_uri_list(uri_raw, gnome_format=gnome_fmt)
+            if path is not None:
+                size = path.stat().st_size
+                if size > files.FILE_LIMIT:
+                    raise OverflowError("File too large")
+                if size > 0:
+                    data = path.read_bytes()
+                    mime = files.detect_mime(data, path.name)
+                    return "file", data, {"name": path.name, "mime": mime}
+    if "application/pdf" in types:
+        data = _wl_paste_mime("application/pdf", files.FILE_LIMIT)
+        if data:
+            return "file", data, {"name": "clipboard.pdf", "mime": "application/pdf"}
+    data = _wl_paste_mime("text", LIMIT)
+    data.decode()
+    return "text", data, None
 
 
 def read_text():
@@ -106,6 +157,29 @@ def write_text(data):
         check=True,
         timeout=15,
     )
+    wayland_clip.clear_owner()
+
+
+def write_file(data, name="", ext=""):
+    if not data or len(data) > files.FILE_LIMIT:
+        raise ValueError("Invalid file size")
+    path, _, mime = files.save_received_file(data, name=name, ext=ext)
+    if clipboard is not None:
+        clipboard.write(str(path).encode("utf-8"))
+        return path
+    try:
+        wayland_clip.set_offers(wayland_clip.file_offers(path, mime))
+    except OSError:
+        uri = (path.resolve().as_uri() + "\r\n").encode("utf-8")
+        subprocess.run(
+            ["wl-copy", "--type", "text/uri-list"],
+            input=uri,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=15,
+        )
+    return path
 
 
 def notify(message):
@@ -172,6 +246,14 @@ def read_chunked(stream, max_size):
 class Bridge(ThreadingHTTPServer):
     daemon_threads = True
 
+    def __init__(self, *args, **kwargs):
+        self.stop_event = threading.Event()
+        super().__init__(*args, **kwargs)
+
+    def shutdown(self):
+        self.stop_event.set()
+        super().shutdown()
+
     def verify_request(self, request, address):
         request.settimeout(30)
         try:
@@ -190,19 +272,33 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def _content_disposition(self, filename, inline=False):
+        disp = "inline" if inline else "attachment"
+        safe = files.sanitize_filename(filename)
+        ascii_name = safe.encode("ascii", "ignore").decode("ascii").strip() or "clipboard.bin"
+        header = f'{disp}; filename="{ascii_name}"'
+        if ascii_name != safe:
+            header += f"; filename*=UTF-8''{quote(safe)}"
+        return header
+
     def reply(self, code, data=b"", kind="text/plain", filename=None, inline=False, revision=None):
         self.send_response(code)
         if kind == "application/octet-stream":
             name = filename or "Clipbridge Fast.shortcut"
-            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+            self.send_header("Content-Disposition", self._content_disposition(name, inline=inline))
             self.send_header("Content-Type", kind)
-        elif kind.startswith("image/"):
+        elif kind.startswith("text/") or kind == "application/json":
             if filename:
-                disp = "inline" if inline else "attachment"
-                self.send_header("Content-Disposition", f'{disp}; filename="{filename}"')
-            self.send_header("Content-Type", kind)
-        else:
+                self.send_header(
+                    "Content-Disposition", self._content_disposition(filename, inline=inline)
+                )
             self.send_header("Content-Type", kind + "; charset=utf-8")
+        else:
+            if filename:
+                self.send_header(
+                    "Content-Disposition", self._content_disposition(filename, inline=inline)
+                )
+            self.send_header("Content-Type", kind)
         if revision:
             self.send_header("X-Revision", revision)
         self.send_header("Content-Length", str(len(data)))
@@ -251,15 +347,18 @@ class Handler(BaseHTTPRequestHandler):
                 pull_id = (self.headers.get("X-Id") or "").strip()
                 stage = "pull lookup"
                 with lock:
-                    wire_bytes, wire_mime = self.server.sync.pull_v2(pull_id)
-                ext = "jpg" if wire_mime == "image/jpeg" else "png"
+                    wire_bytes, wire_mime, filename = self.server.sync.pull_v2(pull_id)
                 ms = (time.perf_counter() - t0) * 1000
                 print(
                     f"Sync v2 pull {wire_mime} {len(wire_bytes) / 1024:.0f}KB {ms:.0f}ms",
                     flush=True,
                 )
                 return self.reply(
-                    200, wire_bytes, wire_mime, filename=f"clipboard.{ext}", inline=True
+                    200,
+                    wire_bytes,
+                    wire_mime,
+                    filename=filename,
+                    inline=wire_mime.startswith("image/"),
                 )
 
             if self.command != "POST":
@@ -267,31 +366,53 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
 
             if op == "push":
+                push_kind = (self.headers.get("X-Kind") or "image").strip().lower()
+                if push_kind not in ("image", "file"):
+                    raise ValueError("Invalid push kind")
+                max_size = files.FILE_LIMIT if push_kind == "file" else images.IMAGE_LIMIT
                 encoding = (self.headers.get("Transfer-Encoding") or "").lower()
                 if encoding and (encoding != "chunked" or "Content-Length" in self.headers):
                     raise ValueError("Ambiguous body")
                 chunked = encoding == "chunked"
-                if not chunked and not 0 < size <= images.IMAGE_LIMIT:
+                if not chunked and not 0 < size <= max_size:
                     self.close_connection = True
-                    raise ValueError("Invalid image size")
+                    raise ValueError("Invalid upload size")
                 phone_hash = (self.headers.get("X-Hash") or "").strip()
                 revision = (self.headers.get("X-Revision") or "").strip()
+                raw_fname = (self.headers.get("X-Filename") or "").strip()
+                filename = (
+                    unquote_to_bytes(raw_fname).decode("utf-8", errors="replace")
+                    if raw_fname
+                    else ""
+                )
+                raw_ext = (self.headers.get("X-Ext") or "").strip()
+                ext = (
+                    unquote_to_bytes(raw_ext).decode("utf-8", errors="replace") if raw_ext else ""
+                )
                 stage = "request body"
                 raw = (
-                    read_chunked(self.rfile, images.IMAGE_LIMIT)
+                    read_chunked(self.rfile, max_size)
                     if chunked
                     else read_upload(self.rfile, size)
                 )
                 if not raw:
-                    raise ValueError("Empty image body")
+                    raise ValueError("Empty upload body")
                 stage = "clipboard push"
                 with lock:
                     result = self.server.sync.push_v2(
-                        raw, phone_hash, revision, read_desktop, write_text
+                        raw,
+                        phone_hash,
+                        revision,
+                        read_desktop_item,
+                        write_text,
+                        kind=push_kind,
+                        filename=filename,
+                        ext=ext,
+                        write_file=write_file,
                     )
                 ms = (time.perf_counter() - t0) * 1000
                 print(
-                    f"Sync v2 push {len(raw) / 1024:.0f}KB -> {result['action']} {ms:.0f}ms",
+                    f"Sync v2 push {push_kind} {len(raw) / 1024:.0f}KB -> {result['action']} {ms:.0f}ms",
                     flush=True,
                 )
                 return self.reply(200, json.dumps(result).encode(), "application/json")
@@ -310,9 +431,11 @@ class Handler(BaseHTTPRequestHandler):
                 stage = f"v2 {op}"
                 with lock:
                     if op == "check":
-                        result = self.server.sync.check_v2(obj, read_desktop, write_text)
+                        result = self.server.sync.check_v2(obj, read_desktop_item, write_text)
                     else:
-                        result = self.server.sync.ack_v2(obj.get("hash"))
+                        result = self.server.sync.ack_v2(
+                            obj.get("hash"), kind=obj.get("kind", "image")
+                        )
                 if result.get("action") == "choose":
                     notify(
                         "Both clipboards changed. Tap the Dynamic Island and choose which device to copy from."
@@ -355,25 +478,50 @@ class Handler(BaseHTTPRequestHandler):
         try:
             expected = self.headers.get("X-Revision")
             if op in ("receive", "watch") and self.command == "GET":
-                with lock:
-                    kind, data = read_desktop()
-                    revision = self.server.sync.digest(data) if op == "watch" else None
-                    # Avoid echoing a phone send back over a newer, unsent phone copy.
-                    if op == "watch" and self.client_address[0] == PHONE:
-                        sent = getattr(self.server, "phone_send", None)
-                        self.server.phone_send = None
-                        if sent == revision:
-                            self._note_activity("connected")
+                wait_s = 0.0
+                if op == "watch" and expected and self.headers.get("X-Wait"):
+                    try:
+                        wait_s = min(max(float(self.headers.get("X-Wait")), 0.0), 20.0)
+                    except ValueError:
+                        wait_s = 0.0
+                deadline = time.monotonic() + wait_s
+                stop = getattr(self.server, "stop_event", None)
+                self._note_activity("connected")
+                while True:
+                    with lock:
+                        kind, data = read_desktop()
+                        revision = self.server.sync.digest(data) if op == "watch" else None
+                        # Avoid echoing a phone send back over a newer, unsent phone copy.
+                        if op == "watch" and self.client_address[0] == PHONE:
+                            sent = getattr(self.server, "phone_send", None)
+                            if sent == revision:
+                                if not wait_s or time.monotonic() >= deadline:
+                                    return self.reply(204, revision=revision)
+                                expected = revision
+                                changed = False
+                            else:
+                                if sent is not None:
+                                    self.server.phone_send = None
+                                changed = bool(data) and bool(expected) and expected != revision
+                        else:
+                            changed = bool(data) and (
+                                op != "watch" or (bool(expected) and expected != revision)
+                            )
+                    if changed:
+                        if kind == "image":
+                            data, mime = images.for_phone(data)
+                        else:
+                            mime = "text/plain"
+                        self._note_activity("sent")
+                        return self.reply(200, data, mime, revision=revision)
+                    remaining = deadline - time.monotonic()
+                    if not wait_s or remaining <= 0 or (stop is not None and stop.is_set()):
+                        return self.reply(204, revision=revision)
+                    if stop is not None:
+                        if stop.wait(min(0.25, remaining)):
                             return self.reply(204, revision=revision)
-                if not data or (op == "watch" and (not expected or expected == revision)):
-                    self._note_activity("connected")
-                    return self.reply(204, revision=revision)
-                if kind == "image":
-                    data, mime = images.for_phone(data)
-                else:
-                    mime = "text/plain"
-                self._note_activity("sent")
-                return self.reply(200, data, mime, revision=revision)
+                    else:
+                        time.sleep(min(0.25, remaining))
             if op != "send" or self.command != "POST" or "Transfer-Encoding" in self.headers:
                 return self.reply(400)
             mime = self.headers.get_content_type()

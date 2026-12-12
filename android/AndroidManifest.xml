@@ -1,12 +1,17 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.clipbridge.android" android:versionCode="1" android:versionName="0.1">
+    package="io.clipbridge.android" android:versionCode="2" android:versionName="0.2">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.READ_LOGS"/>
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
+    <queries>
+        <package android:name="moe.shizuku.privileged.api"/>
+    </queries>
     <application android:label="Clipbridge" android:icon="@drawable/bridge"
         android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
@@ -22,11 +27,24 @@
                 <data android:scheme="clipbridge"/>
             </intent-filter>
         </activity>
-        <activity android:name=".SyncActivity" android:exported="false"
+        <activity android:name=".SyncActivity" android:exported="true"
+            android:label="Send to computer"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:launchMode="singleTask" android:taskAffinity="io.clipbridge.android.sync"
             android:excludeFromRecents="true" android:noHistory="true"
-            android:configChanges="orientation|screenSize|keyboardHidden"/>
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+                <data android:mimeType="image/*"/>
+            </intent-filter>
+        </activity>
         <service android:name=".Receiver" android:exported="false" android:foregroundServiceType="connectedDevice"/>
         <service android:name=".AutoSyncService" android:exported="true"
             android:label="Clipbridge Automatic Sync"
@@ -49,7 +67,16 @@
             </intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
         </receiver>
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+            </intent-filter>
+        </receiver>
         <provider android:name=".Pictures" android:authorities="io.clipbridge.android.pictures"
             android:exported="false" android:grantUriPermissions="true"/>
+        <provider android:name=".ShizukuBridgeProvider" android:authorities="io.clipbridge.android.shizuku"
+            android:exported="true" android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
     </application>
 </manifest>

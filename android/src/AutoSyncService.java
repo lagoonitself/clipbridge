@@ -5,31 +5,35 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.PixelFormat;
 import android.os.*;
+import android.provider.Settings;
 import android.view.*;
 import android.view.accessibility.*;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.regex.Pattern;
 
 public final class AutoSyncService extends AccessibilityService {
-    private static final String[] COPY_WORDS = {
-        "copy", "copi", "cut", "clip",
-        "kopier", "copia", "kopya",
-        "\u30b3\u30d4\u30fc", "\u590d\u5236", "\ubcf5\uc0ac"
-    };
+    private static final Pattern COPY_WORD = Pattern.compile(
+        "\\b(copy|copied|cut|clip|clipboard|kopier\\w*|copia\\w*|kopya\\w*)\\b",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final String[] CJK_COPY = {"\u30b3\u30d4\u30fc", "\u590d\u5236", "\ubcf5\uc0ac"};
 
     private static volatile AutoSyncService instance;
     private static volatile boolean connectedToHost;
     private static volatile String hostStatus = "Off";
+    private static volatile boolean logWatchActive;
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    private final ExecutorService extractor = Executors.newSingleThreadExecutor();
     private final Watcher.Listener watcherListener = (ok, status) -> {
         connectedToHost = ok;
         hostStatus = status;
     };
-    private final ClipboardManager.OnPrimaryClipChangedListener clipListener =
-        () -> scheduleCheck(50);
+    private final ClipboardManager.OnPrimaryClipChangedListener clipListener = () -> {
+        if (!ShizukuClient.isActive()) scheduleCheck(50);
+    };
     private final Runnable checkTask = this::readClipboard;
 
     private WindowManager windows;
@@ -37,13 +41,21 @@ public final class AutoSyncService extends AccessibilityService {
     private View activeOverlay;
     private Runnable overlayTimeout;
     private boolean readingOverlay;
+    private boolean pendingRead;
     private long lastSelectionAt;
+    private long lastSwitchReadAt;
+    private long lastSelfReadAt;
+    private String lastForegroundPkg = "";
     private Thread logThread;
     private java.lang.Process logProcess;
     private volatile boolean stopped;
 
     static boolean isRunning() {
         return instance != null;
+    }
+
+    static boolean isLogWatchActive() {
+        return instance != null && logWatchActive;
     }
 
     static String statusText() {
@@ -59,6 +71,42 @@ public final class AutoSyncService extends AccessibilityService {
         if (service != null) service.syncWatcher();
     }
 
+    static void tryStartLogWatcher() {
+        AutoSyncService service = instance;
+        if (service != null) service.startLogWatcherIfPermitted();
+    }
+
+    static boolean ensureEnabledWithSecureSettings(Context context) {
+        if (context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        try {
+            ContentResolver cr = context.getContentResolver();
+            String component = context.getPackageName() + "/" + AutoSyncService.class.getName();
+            String shortComp = context.getPackageName() + "/.AutoSyncService";
+            String current = Settings.Secure.getString(cr,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (current == null) current = "";
+            boolean present = false;
+            for (String entry : current.split(":")) {
+                if (component.equals(entry) || shortComp.equals(entry)) {
+                    present = true;
+                    break;
+                }
+            }
+            if (!present) {
+                String updated = current.isEmpty() ? component : current + ":" + component;
+                Settings.Secure.putString(cr,
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, updated);
+            }
+            Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         stopped = false;
@@ -68,12 +116,14 @@ public final class AutoSyncService extends AccessibilityService {
         if (clipboard != null) clipboard.addPrimaryClipChangedListener(clipListener);
         syncWatcher();
         startLogWatcherIfPermitted();
+        ShizukuClient.ensureMonitorBound();
     }
 
     private void syncWatcher() {
         if (!Setup.address(this).isEmpty()) {
             Watcher.start(this, watcherListener);
             Watcher.wake();
+            ShizukuClient.ensureMonitorBound();
         } else {
             Watcher.stop(watcherListener);
             connectedToHost = false;
@@ -81,22 +131,48 @@ public final class AutoSyncService extends AccessibilityService {
         }
     }
 
-    private void startLogWatcherIfPermitted() {
-        if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) return;
-        if (logThread != null) return;
+    private synchronized void startLogWatcherIfPermitted() {
+        if (stopped) return;
+        if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) {
+            logWatchActive = false;
+            return;
+        }
+        if (logThread != null && logThread.isAlive()) return;
         logThread = new Thread(() -> {
             String pkg = getPackageName();
-            try {
-                logProcess = Runtime.getRuntime().exec(
-                    new String[]{"logcat", "-T", "1", "-v", "raw", "ClipboardService:E", "*:S"});
-                try (BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(logProcess.getInputStream()))) {
-                    String line;
-                    while (!stopped && (line = reader.readLine()) != null) {
-                        if (line.contains(pkg)) scheduleCheck(100);
+            int failures = 0;
+            while (!stopped) {
+                try {
+                    logProcess = Runtime.getRuntime().exec(
+                        new String[]{"logcat", "-T", "1", "-v", "raw", "ClipboardService:E", "*:S"});
+                    logWatchActive = true;
+                    try (BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(logProcess.getInputStream()))) {
+                        String line;
+                        while (!stopped && (line = reader.readLine()) != null) {
+                            failures = 0;
+                            if (ShizukuClient.isActive()) continue;
+                            if (line.contains(pkg) && line.contains("Denying")) {
+                                long now = SystemClock.elapsedRealtime();
+                                // Ignore denial lines caused by our own read attempt.
+                                if (now - lastSelfReadAt > 400) {
+                                    scheduleCheck(100);
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    logWatchActive = false;
+                    if (logProcess != null) {
+                        logProcess.destroy();
+                        logProcess = null;
                     }
                 }
-            } catch (Exception ignored) {
+                if (stopped) break;
+                failures++;
+                if (failures > 3) break;
+                try { Thread.sleep(2000L * failures); } catch (InterruptedException e) { break; }
             }
         }, "ClipbridgeLogWatch");
         logThread.setDaemon(true);
@@ -105,36 +181,58 @@ public final class AutoSyncService extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || stopped) return;
-        if (Setup.address(this).isEmpty() || !Watcher.unlocked(this)) return;
+        // Tier 1 (Shizuku / UID 2000) is active: stand down completely (zero focus steals).
+        if (ShizukuClient.isActive()) return;
+        if (Setup.address(this).isEmpty()) return;
+
+        int type = event.getEventType();
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            if (hasClipboardOverlayWindow() && Watcher.unlocked(this)) {
+                scheduleCheck(120);
+            }
+            return;
+        }
+
         CharSequence pkgSeq = event.getPackageName();
         String pkg = pkgSeq != null ? pkgSeq.toString() : "";
         if (getPackageName().equals(pkg)) return;
 
-        int type = event.getEventType();
         if (type == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) {
             lastSelectionAt = SystemClock.elapsedRealtime();
             return;
         }
+
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (("com.android.systemui".equals(pkg) || pkg.contains("clipboard"))
-                    && !event.isFullScreen()
-                    && (event.getContentChangeTypes() == 0 || hasCopyWord(eventText(event)))) {
-                scheduleCheck(150);
+            if ("com.android.systemui".equals(pkg) || pkg.contains("clipboard")) {
+                if (!event.isFullScreen() && hasCopyWord(eventText(event))) {
+                    scheduleCheck(140);
+                }
+                return;
+            }
+            // Catch-up read on app switch: catches silent/icon-only/Ctrl+C copies invisibly.
+            if (!pkg.isEmpty() && !pkg.equals(lastForegroundPkg) && event.isFullScreen()) {
+                String prev = lastForegroundPkg;
+                lastForegroundPkg = pkg;
+                long now = SystemClock.elapsedRealtime();
+                if (!prev.isEmpty() && now - lastSwitchReadAt > 1500 && Watcher.unlocked(this)) {
+                    lastSwitchReadAt = now;
+                    scheduleCheck(250);
+                }
             }
             return;
         }
+
         if (type == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) {
-            CharSequence cls = event.getClassName();
-            boolean isToast = cls != null && cls.toString().contains("Toast");
-            if (isToast || hasCopyWord(eventText(event))) {
+            if (hasCopyWord(eventText(event))) {
                 scheduleCheck(150);
             }
             return;
         }
+
         if (type == AccessibilityEvent.TYPE_VIEW_CLICKED
                 || type == AccessibilityEvent.TYPE_VIEW_CONTEXT_CLICKED) {
             if (hasCopyWord(eventText(event)) || hasCopyWord(event.getContentDescription())) {
-                scheduleCheck(200);
+                scheduleCheck(180);
                 return;
             }
             AccessibilityNodeInfo source = event.getSource();
@@ -169,14 +267,26 @@ public final class AutoSyncService extends AccessibilityService {
             }
             if (matched) {
                 lastSelectionAt = 0;
-                scheduleCheck(200);
+                scheduleCheck(180);
             } else if (!editable && !imeWindow
                     && lastSelectionAt > 0
-                    && (SystemClock.elapsedRealtime() - lastSelectionAt) < 8000) {
+                    && (SystemClock.elapsedRealtime() - lastSelectionAt) < 6000) {
                 lastSelectionAt = 0;
                 scheduleCheck(220);
             }
         }
+    }
+
+    private boolean hasClipboardOverlayWindow() {
+        try {
+            List<AccessibilityWindowInfo> list = getWindows();
+            if (list == null) return false;
+            for (AccessibilityWindowInfo w : list) {
+                CharSequence title = w.getTitle();
+                if (title != null && hasCopyWord(title)) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
     }
 
     private static String eventText(AccessibilityEvent event) {
@@ -191,9 +301,10 @@ public final class AutoSyncService extends AccessibilityService {
 
     private static boolean hasCopyWord(CharSequence raw) {
         if (raw == null || raw.length() == 0) return false;
-        String lower = raw.toString().toLowerCase(Locale.ROOT);
-        for (String word : COPY_WORDS) {
-            if (lower.contains(word)) return true;
+        String text = raw.toString();
+        if (COPY_WORD.matcher(text).find()) return true;
+        for (String cjk : CJK_COPY) {
+            if (text.contains(cjk)) return true;
         }
         return false;
     }
@@ -227,26 +338,26 @@ public final class AutoSyncService extends AccessibilityService {
     }
 
     private void scheduleCheck(long delayMs) {
-        if (stopped) return;
+        if (stopped || ShizukuClient.isActive()) return;
+        if (readingOverlay) {
+            pendingRead = true;
+            return;
+        }
         main.removeCallbacks(checkTask);
         main.postDelayed(checkTask, delayMs);
     }
 
     private void readClipboard() {
-        if (stopped || readingOverlay || clipboard == null) return;
-        if (Setup.address(this).isEmpty() || !Watcher.unlocked(this)) return;
-
-        try {
-            ClipData direct = clipboard.getPrimaryClip();
-            if (direct != null && direct.getItemCount() > 0) {
-                processClip(direct);
-                return;
-            }
-        } catch (Exception ignored) {
+        if (stopped || ShizukuClient.isActive() || clipboard == null) return;
+        if (readingOverlay) {
+            pendingRead = true;
+            return;
         }
-
+        if (Setup.address(this).isEmpty() || !Watcher.unlocked(this)) return;
         if (windows == null) return;
+
         readingOverlay = true;
+        pendingRead = false;
         final View view = new View(this) {
             private boolean done;
             private boolean retried;
@@ -260,10 +371,10 @@ public final class AutoSyncService extends AccessibilityService {
             private void attemptRead() {
                 if (done || activeOverlay != this) return;
                 ClipData clip = null;
+                lastSelfReadAt = SystemClock.elapsedRealtime();
                 try {
                     clip = clipboard.getPrimaryClip();
-                } catch (Exception ignored) {
-                }
+                } catch (Exception ignored) {}
                 if ((clip == null || clip.getItemCount() == 0) && !retried) {
                     retried = true;
                     postDelayed(this::attemptRead, 60);
@@ -288,12 +399,16 @@ public final class AutoSyncService extends AccessibilityService {
         );
         params.gravity = Gravity.TOP | Gravity.START;
         activeOverlay = view;
-        overlayTimeout = () -> removeOverlay(view);
+        overlayTimeout = () -> {
+            removeOverlay(view);
+            SyncCoordinator.recordSendFailure("Overlay focus timed out");
+        };
         main.postDelayed(overlayTimeout, 600);
         try {
             windows.addView(view, params);
         } catch (Exception error) {
             removeOverlay(view);
+            SyncCoordinator.recordSendFailure("Overlay attach failed: " + error.getMessage());
         }
     }
 
@@ -307,7 +422,10 @@ public final class AutoSyncService extends AccessibilityService {
             readingOverlay = false;
             try {
                 if (windows != null) windows.removeView(view);
-            } catch (Exception ignored) {
+            } catch (Exception ignored) {}
+            if (pendingRead && !stopped && !ShizukuClient.isActive()) {
+                pendingRead = false;
+                scheduleCheck(120);
             }
         }
     }
@@ -320,18 +438,20 @@ public final class AutoSyncService extends AccessibilityService {
         if (timestamp > 0 && ClipState.isSameTimestamp(timestamp)) return;
         String address = Setup.address(this);
         if (address.isEmpty()) return;
+        boolean allowSensitive = Setup.syncSensitive(this);
 
-        sender.execute(() -> {
+        extractor.execute(() -> {
             if (stopped) return;
             try {
-                ClipState.Payload payload = ClipState.extract(this, clip, address);
+                ClipState.Payload payload = ClipState.extract(this, clip, address, allowSensitive);
                 if (payload == null) return;
-                if (ClipState.isSameDigest(payload.digest)) {
-                    ClipState.recordTimestamp(timestamp);
-                    return;
-                }
-                ClipState.send(address, payload, timestamp);
-            } catch (Exception ignored) {
+                SyncCoordinator.submit(address, payload, timestamp, "Accessibility");
+            } catch (ClipState.SensitiveClipException e) {
+                SyncCoordinator.recordSkipped("Skipped sensitive copy");
+            } catch (ClipState.PairingUrlException e) {
+                SyncCoordinator.recordSkipped("Skipped pairing URL");
+            } catch (Exception error) {
+                SyncCoordinator.recordSendFailure("Extract failed: " + error.getMessage());
             }
         });
     }
@@ -350,6 +470,7 @@ public final class AutoSyncService extends AccessibilityService {
 
     private void cleanup() {
         stopped = true;
+        logWatchActive = false;
         if (instance == this) instance = null;
         connectedToHost = false;
         hostStatus = "Off";
@@ -368,6 +489,6 @@ public final class AutoSyncService extends AccessibilityService {
             logThread = null;
         }
         Watcher.stop(watcherListener);
-        sender.shutdownNow();
+        extractor.shutdownNow();
     }
 }

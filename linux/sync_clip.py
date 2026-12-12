@@ -6,12 +6,20 @@ import secrets
 import time
 from pathlib import Path
 
+import files
 import images
 
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _LEGACY_IMG_NAME = re.compile(r"Clipboard \d{1,2} \w+ \d{4} at \d{1,2}[:.]\d{2}\s*(?:AM|PM)?", re.I)
 _PULL_TTL = 120.0
 _MAX_PULLS = 4
+_MAX_PENDING_FILES = 8
+
+
+def _unpack_desktop(result):
+    if len(result) == 3:
+        return result
+    return result[0], result[1], None
 
 
 class Sync:
@@ -24,7 +32,8 @@ class Sync:
             self.phone_path.read_text().strip() if self.phone_path.exists() else self.last_desktop
         )
         self._wire_cache = None  # (desktop_id, wire_bytes, wire_mime)
-        self._pulls = {}  # pull_id -> (wire_bytes, wire_mime, desktop_id, expires)
+        self._pulls = {}  # pull_id -> (wire_bytes, wire_mime, filename, desktop_id, expires)
+        self._pending_files = {}  # revision -> (name, ext)
 
     @property
     def last(self):
@@ -50,26 +59,45 @@ class Sync:
             temp.replace(self.phone_path)
             self.last_phone = phone_id
 
-    def _stage_pull(self, desktop_bytes, desktop_id):
-        if self._wire_cache and self._wire_cache[0] == desktop_id:
-            wire_bytes, wire_mime = self._wire_cache[1], self._wire_cache[2]
+    def _stage_pull(self, desktop_bytes, desktop_id, desktop_kind="image", desktop_meta=None):
+        if desktop_kind == "file":
+            meta = desktop_meta or {}
+            filename = files.sanitize_filename(name=meta.get("name", ""), data=desktop_bytes)
+            wire_bytes = desktop_bytes
+            wire_mime = meta.get("mime") or files.detect_mime(desktop_bytes, filename)
         else:
-            wire_bytes, wire_mime = images.for_phone(desktop_bytes)
-            self._wire_cache = (desktop_id, wire_bytes, wire_mime)
+            if self._wire_cache and self._wire_cache[0] == desktop_id:
+                wire_bytes, wire_mime = self._wire_cache[1], self._wire_cache[2]
+            else:
+                wire_bytes, wire_mime = images.for_phone(desktop_bytes)
+                self._wire_cache = (desktop_id, wire_bytes, wire_mime)
+            ext = "jpg" if wire_mime == "image/jpeg" else "png"
+            filename = f"clipboard.{ext}"
         now = time.monotonic()
-        self._pulls = {k: v for k, v in self._pulls.items() if v[3] > now}
+        self._pulls = {k: v for k, v in self._pulls.items() if v[4] > now}
         while len(self._pulls) >= _MAX_PULLS:
-            oldest = min(self._pulls, key=lambda k: self._pulls[k][3])
+            oldest = min(self._pulls, key=lambda k: self._pulls[k][4])
             self._pulls.pop(oldest, None)
         pull_id = secrets.token_urlsafe(12)
-        self._pulls[pull_id] = (wire_bytes, wire_mime, desktop_id, now + _PULL_TTL)
-        return pull_id
+        self._pulls[pull_id] = (wire_bytes, wire_mime, filename, desktop_id, now + _PULL_TTL)
+        return pull_id, filename
 
-    def _phone_image_id(self, phone_hash):
+    def _desktop_id(self, kind, data):
+        if kind == "file":
+            return self.digest(b"file:" + data)
+        return self.digest(data)
+
+    def _phone_hash_id(self, phone_hash, kind="image"):
         h = str(phone_hash or "").strip().lower()
         if not _HEX64.match(h):
-            raise ValueError("Invalid image hash")
-        return self.digest(b"img:" + h.encode())
+            raise ValueError(f"Invalid {kind} hash")
+        prefix = b"file:" if kind == "file" else b"img:"
+        return self.digest(prefix + h.encode())
+
+    def _remember_file(self, revision, name, ext):
+        if len(self._pending_files) >= _MAX_PENDING_FILES:
+            self._pending_files.pop(next(iter(self._pending_files)), None)
+        self._pending_files[revision] = (name, ext)
 
     def _revision(self, desktop_id, phone_id):
         return self.digest(
@@ -79,11 +107,12 @@ class Sync:
     def check_v2(self, request, read_desktop, write_desktop):
         kind = request.get("kind", "text")
         mode = request.get("mode", "sync")
-        if kind not in ("text", "image") or mode not in ("sync", "push", "pull"):
+        if kind not in ("text", "image", "file") or mode not in ("sync", "push", "pull"):
             raise ValueError("Invalid v2 request")
-        desktop_kind, desktop_bytes = read_desktop()
-        desktop_id = self.digest(desktop_bytes)
+        desktop_kind, desktop_bytes, desktop_meta = _unpack_desktop(read_desktop())
+        desktop_id = self._desktop_id(desktop_kind, desktop_bytes)
         phone_bytes = b""
+        file_name = file_ext = ""
         if kind == "text":
             text = request.get("text", "")
             if not isinstance(text, str):
@@ -99,8 +128,15 @@ class Sync:
             phone_id = self.digest(phone_bytes)
             has_phone = bool(phone_bytes)
         else:
-            phone_id = self._phone_image_id(request.get("hash"))
+            phone_id = self._phone_hash_id(request.get("hash"), kind=kind)
             has_phone = True
+            if kind == "file":
+                raw_name = request.get("name", "")
+                raw_ext = request.get("ext", "")
+                if not isinstance(raw_name, str) or not isinstance(raw_ext, str):
+                    raise ValueError("Invalid file metadata")
+                file_name = raw_name[:512]
+                file_ext = raw_ext[:32]
 
         if not desktop_bytes and not has_phone:
             raise ValueError("Both clipboards empty")
@@ -113,7 +149,9 @@ class Sync:
             if kind == "text" and desktop_kind == "text" and phone_bytes == desktop_bytes:
                 mode = "equal"
             elif (
-                kind == "image" and phone_id == self.last_phone and desktop_id == self.last_desktop
+                kind in ("image", "file")
+                and phone_id == self.last_phone
+                and desktop_id == self.last_desktop
             ):
                 mode = "equal"
             elif not has_phone or (desktop_bytes and phone_id == self.last_phone):
@@ -121,6 +159,8 @@ class Sync:
             elif not desktop_bytes or desktop_id == self.last_desktop:
                 mode = "push"
             else:
+                if kind == "file":
+                    self._remember_file(revision, file_name, file_ext)
                 return dict(action="choose", revision=revision)
 
         if mode == "equal":
@@ -136,6 +176,8 @@ class Sync:
                 self._save(phone_id, phone_id)
                 print("iPhone to desktop", flush=True)
                 return dict(action="done")
+            if kind == "file":
+                self._remember_file(revision, file_name, file_ext)
             return dict(action="upload", revision=revision)
 
         if not desktop_bytes:
@@ -144,18 +186,48 @@ class Sync:
             self._save(desktop_id, desktop_id)
             print("desktop to iPhone", flush=True)
             return dict(action="copy", text=desktop_bytes.decode())
-        pull_id = self._stage_pull(desktop_bytes, desktop_id)
+        pull_id, filename = self._stage_pull(desktop_bytes, desktop_id, desktop_kind, desktop_meta)
+        if desktop_kind == "file":
+            print("desktop to iPhone (file staged)", flush=True)
+            return dict(action="download_file", id=pull_id, name=filename)
         print("desktop to iPhone (staged)", flush=True)
         return dict(action="download", id=pull_id)
 
-    def push_v2(self, raw_bytes, phone_hash, revision, read_desktop, write_desktop):
-        phone_id = self._phone_image_id(phone_hash)
+    def push_v2(
+        self,
+        raw_bytes,
+        phone_hash,
+        revision,
+        read_desktop,
+        write_desktop,
+        kind="image",
+        filename="",
+        ext="",
+        write_file=None,
+    ):
+        if kind not in ("image", "file"):
+            raise ValueError("Invalid push kind")
+        phone_id = self._phone_hash_id(phone_hash, kind=kind)
         if not revision:
             raise ValueError("Missing upload revision")
-        _, desktop_bytes = read_desktop()
-        desktop_id = self.digest(desktop_bytes)
+        desktop_kind, desktop_bytes, _ = _unpack_desktop(read_desktop())
+        desktop_id = self._desktop_id(desktop_kind, desktop_bytes)
         if revision != self._revision(desktop_id, phone_id):
             raise ValueError("Stale revision")
+        if kind == "file":
+            if not raw_bytes or len(raw_bytes) > files.FILE_LIMIT:
+                raise ValueError("Invalid file size")
+            pending_name, pending_ext = self._pending_files.pop(revision, ("", ""))
+            use_name = filename or pending_name
+            use_ext = ext or pending_ext
+            if write_file is not None:
+                write_file(raw_bytes, use_name, use_ext)
+            else:
+                write_desktop(raw_bytes)
+            new_desktop_id = self._desktop_id("file", raw_bytes)
+            self._save(new_desktop_id, phone_id)
+            print("iPhone to desktop (file)", flush=True)
+            return dict(action="done")
         png_bytes = images.to_wayland_png(raw_bytes)
         stored = write_desktop(png_bytes)
         new_desktop_id = self.digest(stored if isinstance(stored, bytes) else png_bytes)
@@ -166,15 +238,18 @@ class Sync:
     def pull_v2(self, pull_id):
         now = time.monotonic()
         entry = self._pulls.get(pull_id)
-        if not entry or entry[3] <= now:
+        if not entry or entry[4] <= now:
             raise ValueError("Unknown or expired pull id")
-        wire_bytes, wire_mime, desktop_id, _ = entry
+        wire_bytes, wire_mime, filename, desktop_id, _ = entry
         self._save(desktop_id, self.last_phone or desktop_id)
-        print("desktop to iPhone (image)", flush=True)
-        return wire_bytes, wire_mime
+        label = "image" if wire_mime.startswith("image/") else "file"
+        print(f"desktop to iPhone ({label})", flush=True)
+        return wire_bytes, wire_mime, filename
 
-    def ack_v2(self, phone_hash):
-        phone_id = self._phone_image_id(phone_hash)
+    def ack_v2(self, phone_hash, kind="image"):
+        if kind not in ("image", "file"):
+            raise ValueError("Invalid ack kind")
+        phone_id = self._phone_hash_id(phone_hash, kind=kind)
         self._save(self.last_desktop or phone_id, phone_id)
         return dict(action="done")
 

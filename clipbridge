@@ -20,8 +20,10 @@ UNITS = Path.home() / ".config/systemd/user"
 FILES = (
     "bridge.py",
     "devices.py",
+    "files.py",
     "sync_clip.py",
     "images.py",
+    "wayland_clip.py",
     "status.py",
     "setup.html",
     "transfer.html",

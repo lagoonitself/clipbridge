@@ -2,9 +2,12 @@ package io.clipbridge.android;
 
 import android.app.*;
 import android.content.*;
+import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.widget.*;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 
 public final class SyncActivity extends Activity {
     private boolean started;
@@ -34,7 +37,18 @@ public final class SyncActivity extends Activity {
             finish();
             return;
         }
-        boolean receive = "receive".equals(getIntent().getAction());
+        Intent intent = getIntent();
+        String action = intent != null ? intent.getAction() : null;
+        if (Intent.ACTION_PROCESS_TEXT.equals(action)) {
+            CharSequence selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
+            sendDirectText(address, selected != null ? selected.toString() : "");
+            return;
+        }
+        if (Intent.ACTION_SEND.equals(action)) {
+            handleShare(address, intent);
+            return;
+        }
+        boolean receive = "receive".equals(action);
         ClipData clip = receive ? null : getSystemService(ClipboardManager.class).getPrimaryClip();
         long timestamp = clip != null && clip.getDescription() != null
             ? clip.getDescription().getTimestamp() : 0;
@@ -44,11 +58,11 @@ public final class SyncActivity extends Activity {
                     Link link = new Link(address);
                     byte[] data = link.request("receive", null, null);
                     if (data == null) { done("Computer clipboard is empty"); return; }
-                    if (!closed) Pictures.copy(this, link.type, data);
+                    if (!closed) Pictures.copy(this, link.type, data, link.revision);
                     done("Copied to phone");
                 } else {
                     if (clip == null || clip.getItemCount() == 0) { done("Copy something first"); return; }
-                    ClipState.Payload payload = ClipState.extract(this, clip, address);
+                    ClipState.Payload payload = ClipState.extract(this, clip, address, true);
                     if (payload == null) { done("Copy text or a supported picture"); return; }
                     if (!closed) ClipState.send(address, payload, timestamp);
                     done("Copied to computer");
@@ -59,6 +73,49 @@ public final class SyncActivity extends Activity {
                 done("Transfer failed. Check the clipboard, pairing and Tailscale.");
             }
         }).start();
+    }
+
+    private void sendDirectText(String address, String text) {
+        new Thread(() -> {
+            try {
+                if (text.isEmpty()) { done("Nothing selected"); return; }
+                if (ClipState.containsPairingSecret(text, address)) {
+                    done("Cannot send pairing URL");
+                    return;
+                }
+                byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > ClipState.TEXT_MAX) { done("Text too large"); return; }
+                ClipState.Payload payload = new ClipState.Payload(
+                    bytes, "text/plain", ClipState.sha256(bytes));
+                if (!closed) ClipState.send(address, payload, 0);
+                done("Sent to Mac");
+            } catch (Exception error) {
+                done("Transfer failed. Check Tailscale and Clipbridge on your computer.");
+            }
+        }).start();
+    }
+
+    private void handleShare(String address, Intent intent) {
+        String type = intent.getType();
+        if (type != null && type.startsWith("image/")) {
+            Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            new Thread(() -> {
+                try {
+                    if (uri == null) { done("No picture attached"); return; }
+                    InputStream stream = getContentResolver().openInputStream(uri);
+                    if (stream == null) { done("Could not read picture"); return; }
+                    byte[] raw = Link.read(stream, Link.MAX);
+                    ClipState.Payload payload = ClipState.normalizeImage(raw, type);
+                    if (!closed) ClipState.send(address, payload, 0);
+                    done("Picture sent to computer");
+                } catch (Exception error) {
+                    done("Transfer failed. Check Tailscale and Clipbridge on your computer.");
+                }
+            }).start();
+            return;
+        }
+        CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        sendDirectText(address, shared != null ? shared.toString() : "");
     }
 
     private void done(String message) {

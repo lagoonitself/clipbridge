@@ -5,16 +5,22 @@ import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.PersistableBundle;
 import android.provider.OpenableColumns;
 import java.io.*;
-import java.util.UUID;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 public final class Pictures extends ContentProvider {
     static final String AUTHORITY = "io.clipbridge.android.pictures";
 
     static void copy(Context context, String mime, byte[] data) throws IOException {
+        copy(context, mime, data, null);
+    }
+
+    static void copy(Context context, String mime, byte[] data, String revision) throws IOException {
         ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
+        if (clipboard == null) throw new IOException("Clipboard unavailable");
         ClipData item;
         if ("image/jpeg".equals(mime) || "image/png".equals(mime)) {
             File dir = context.getCacheDir();
@@ -29,8 +35,16 @@ public final class Pictures extends ContentProvider {
         } else if (mime != null && mime.startsWith("text/plain")) {
             item = ClipData.newPlainText("Clipbridge", new String(data, StandardCharsets.UTF_8));
         } else throw new IOException("Unknown format");
-        ClipState.recordRemote(ClipState.sha256(data));
+
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(ShellClipCore.EXTRA_REMOTE, true);
+        extras.putString(ShellClipCore.EXTRA_ORIGIN,
+            revision != null && !revision.isEmpty() ? revision : "remote");
+        item.getDescription().setExtras(extras);
+
+        ClipState.recordRemote(ClipState.sha256(data), revision);
         clipboard.setPrimaryClip(item);
+        SyncCoordinator.recordReceived();
     }
 
     private static boolean valid(String name) {

@@ -10,6 +10,7 @@ final class Watcher {
         void onState(boolean connected, String status);
     }
 
+    private static final int LONG_POLL_SECONDS = 20;
     private static final Set<Listener> listeners = new LinkedHashSet<>();
     private static Context appContext;
     private static Thread worker;
@@ -54,6 +55,7 @@ final class Watcher {
     }
 
     private static void notifyState(boolean connected, String status) {
+        SyncCoordinator.onMacState(connected, status);
         List<Listener> copy;
         synchronized (Watcher.class) {
             if (connected == lastConnected && status.equals(lastStatus)) return;
@@ -67,8 +69,9 @@ final class Watcher {
     private static void loop() {
         String activeUrl = "";
         Link link = null;
+        int failures = 0;
         while (running) {
-            int delay = 2000;
+            int delay = 1500;
             try {
                 Context context = appContext;
                 String url = Setup.address(context);
@@ -89,8 +92,10 @@ final class Watcher {
                             link.revision = known;
                         }
                         String previous = link.revision;
-                        byte[] data = link.request("watch", null, null);
+                        int waitSecs = previous == null ? 0 : LONG_POLL_SECONDS;
+                        byte[] data = link.request("watch", null, null, waitSecs);
                         if (!running) break;
+                        failures = 0;
                         if (data != null) {
                             String next = link.revision;
                             link.revision = previous;
@@ -99,20 +104,23 @@ final class Watcher {
                                 link.revision = next;
                                 ClipState.recordServerRevision(next);
                             } else if (unlocked(context)) {
-                                Pictures.copy(context, link.type, data);
+                                Pictures.copy(context, link.type, data, next);
                                 link.revision = next;
                                 ClipState.recordServerRevision(next);
                             }
                         } else {
                             ClipState.recordServerRevision(link.revision);
                         }
-                        notifyState(true, "Receiving new copies while unlocked");
+                        notifyState(true, "Connected");
+                        // Long-poll returns immediately on copy or after 20s idle; reconnect promptly.
+                        delay = previous == null ? 50 : 120;
                     }
                 }
             } catch (Exception error) {
                 if (!running) break;
-                notifyState(false, "Could not receive. Retrying…");
-                delay = 8000;
+                failures = Math.min(failures + 1, 3);
+                notifyState(false, "Offline · Retrying…");
+                delay = failures == 1 ? 3000 : (failures == 2 ? 6000 : 10000);
             }
             try {
                 Thread.sleep(delay);

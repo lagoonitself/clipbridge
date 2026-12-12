@@ -16,37 +16,74 @@ public final class Setup extends Activity {
         return context.getSharedPreferences("pair", MODE_PRIVATE).getString("url", "");
     }
 
+    static boolean syncSensitive(Context context) {
+        return context.getSharedPreferences("pair", MODE_PRIVATE)
+            .getBoolean("sync_sensitive", false);
+    }
+
+    static boolean hideClipboardToast(Context context) {
+        return context.getSharedPreferences("pair", MODE_PRIVATE)
+            .getBoolean("hide_toast", false);
+    }
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private LinearLayout layout;
-    private TextView autoStatusView;
-    private boolean lastAutoOn;
+    private TextView statusDashboard;
+    private String lastUiFingerprint = "";
+
     private final Runnable refreshStatus = new Runnable() {
         @Override public void run() {
-            boolean nowOn = AutoSyncService.isRunning();
-            if (nowOn != lastAutoOn) {
+            String fp = uiFingerprint();
+            if (!fp.equals(lastUiFingerprint)) {
                 showSetup();
                 return;
             }
-            if (autoStatusView != null) {
-                autoStatusView.setText(autoStatusMessage(nowOn));
+            if (statusDashboard != null) {
+                statusDashboard.setText(buildDashboard());
             }
             main.postDelayed(this, 1000);
         }
     };
 
+    private String uiFingerprint() {
+        return ShizukuClient.isInstalled(this) + ":"
+            + ShizukuClient.isReady() + ":"
+            + ShizukuClient.hasPermission() + ":"
+            + ShizukuClient.isActive() + ":"
+            + AutoSyncService.isRunning() + ":"
+            + Receiver.isRunning();
+    }
+
+    private String buildDashboard() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Computer: ").append(SyncCoordinator.macStatus()).append('\n');
+        sb.append("Auto-send: ").append(SyncCoordinator.sendModeSummary(this)).append('\n');
+        sb.append("Auto-receive: ").append(
+            (Receiver.isRunning() || AutoSyncService.isRunning()) ? "Active (instant)" : "Off"
+        ).append('\n');
+        sb.append("Last sent: ").append(SyncCoordinator.lastSentSummary()).append('\n');
+        sb.append("Last received: ").append(SyncCoordinator.lastReceivedSummary());
+        String err = SyncCoordinator.lastErrorSummary();
+        if (err != null && !err.isEmpty()) {
+            sb.append("\nNote: ").append(err);
+        }
+        return sb.toString();
+    }
+
     private void text(String value, int size) {
         TextView view = new TextView(this);
         view.setText(value);
         view.setTextSize(size);
-        view.setPadding(0, 16, 0, 16);
+        view.setPadding(0, 14, 0, 10);
         layout.addView(view);
     }
 
-    private TextView statusText(String value) {
+    private TextView statusBox(String value) {
         TextView view = new TextView(this);
         view.setText(value);
-        view.setTextSize(16);
-        view.setPadding(0, 12, 0, 16);
+        view.setTextSize(15);
+        view.setPadding(24, 20, 24, 20);
+        view.setBackgroundColor(0x14000000);
         layout.addView(view);
         return view;
     }
@@ -59,12 +96,13 @@ public final class Setup extends Activity {
         layout.addView(button);
     }
 
-    private String autoStatusMessage(boolean autoOn) {
-        if (autoOn) {
-            return "Status: Active (" + AutoSyncService.statusText()
-                + "). Copy on Android or your computer and paste on the other. Keep Tailscale connected.";
-        }
-        return "Status: Off. Enable Clipbridge Automatic Sync in Accessibility Settings so copying on either device syncs automatically with no tapping. On Android 13+, tap Open App Info first and choose ⋮ → Allow restricted settings.";
+    private void checkbox(String label, boolean checked, CompoundButton.OnCheckedChangeListener listener) {
+        CheckBox cb = new CheckBox(this);
+        cb.setText(label);
+        cb.setChecked(checked);
+        cb.setPadding(8, 12, 8, 12);
+        cb.setOnCheckedChangeListener(listener);
+        layout.addView(cb);
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -81,6 +119,10 @@ public final class Setup extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (!address(this).isEmpty()) {
+            ShizukuClient.ensureMonitorBound();
+            AutoSyncService.tryStartLogWatcher();
+        }
         showSetup();
     }
 
@@ -119,8 +161,10 @@ public final class Setup extends Activity {
 
     private void completePair(String url) {
         getSharedPreferences("pair", MODE_PRIVATE).edit().putString("url", url).apply();
-        ClipState.reset();
+        SyncCoordinator.onPairingChanged();
         AutoSyncService.refresh();
+        ShizukuClient.ensureMonitorBound();
+        startReceiverIfPermitted(false);
         ClipboardManager cb = getSystemService(ClipboardManager.class);
         ClipData clip = cb != null ? cb.getPrimaryClip() : null;
         if (clip != null && clip.getItemCount() > 0
@@ -133,7 +177,7 @@ public final class Setup extends Activity {
 
     private void showSetup() {
         main.removeCallbacks(refreshStatus);
-        autoStatusView = null;
+        statusDashboard = null;
         ScrollView scroll = new ScrollView(this);
         layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -142,8 +186,9 @@ public final class Setup extends Activity {
         scroll.addView(layout);
         setContentView(scroll);
         text("Clipbridge", 30);
+
         if (address(this).isEmpty()) {
-            text("Scan the QR code on your computer and tap Open in Clipbridge Android app — or paste the private /sync/ URL below.", 17);
+            text("Scan the QR code on your computer and tap Open in Clipbridge Android app — or paste the private /sync/ URL below.", 16);
             EditText box = new EditText(this);
             box.setHint("Private sync URL");
             box.setSingleLine();
@@ -159,48 +204,107 @@ public final class Setup extends Activity {
             });
             return;
         }
-        lastAutoOn = AutoSyncService.isRunning();
-        text("Automatic two-way sync", 21);
-        autoStatusView = statusText(autoStatusMessage(lastAutoOn));
-        button(lastAutoOn ? "Accessibility Settings (Active)" : "Enable automatic two-way sync", () ->
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        if (!lastAutoOn && Build.VERSION.SDK_INT >= 33) {
+
+        lastUiFingerprint = uiFingerprint();
+        statusDashboard = statusBox(buildDashboard());
+
+        // Tier 1: Shizuku (UID 2000) — true hands-free sync
+        text("1. True hands-free sync (Recommended)", 20);
+        text("Catches every copy in any app with zero focus stealing and keeps your keyboard. Uses Shizuku (no root; start once via Wireless Debugging).", 15);
+        if (ShizukuClient.isActive()) {
+            button("Shell clipboard monitor active ✓", () ->
+                Toast.makeText(this, "Copy anything in any app and paste on your computer.", Toast.LENGTH_SHORT).show());
+        } else if (ShizukuClient.isReady() && !ShizukuClient.hasPermission()) {
+            button("Authorize Shizuku (1 tap)", ShizukuClient::requestPermission);
+        } else if (ShizukuClient.isReady()) {
+            button("Start Shell clipboard monitor", ShizukuClient::ensureMonitorBound);
+        } else if (ShizukuClient.isInstalled(this)) {
+            button("Open Shizuku (tap Start)", () -> {
+                Intent launch = getPackageManager().getLaunchIntentForPackage(ShizukuClient.MANAGER_PACKAGE);
+                if (launch != null) startActivity(launch);
+            });
+        } else {
+            button("Install Shizuku", () ->
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/"))));
+        }
+
+        // Tier 2: Accessibility fallback
+        text("2. Reboot fallback (Accessibility)", 20);
+        boolean a11yOn = AutoSyncService.isRunning();
+        text(a11yOn
+            ? "Compatibility fallback is active. Stands down automatically while Shizuku is running and takes over after a reboot."
+            : "Optional fallback if Shizuku is not started after a reboot. On Android 13+, tap Allow restricted settings first.", 15);
+        button(a11yOn ? "Accessibility fallback (Active)" : "Enable Accessibility fallback", () -> {
+            if (!AutoSyncService.ensureEnabledWithSecureSettings(this)) {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            } else {
+                Toast.makeText(this, "Accessibility fallback enabled", Toast.LENGTH_SHORT).show();
+            }
+        });
+        if (!a11yOn && Build.VERSION.SDK_INT >= 33) {
             button("Open App Info (Allow restricted settings)", () ->
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.fromParts("package", getPackageName(), null))));
         }
-        text("Manual & receive-only", 21);
-        text("Use these if you prefer not to enable Accessibility, or to force a transfer right now.", 16);
-        button("Start automatic receive", () -> {
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                    != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
-            } else startReceiver();
+
+        // Preferences
+        text("3. Preferences", 20);
+        checkbox("Sync passwords & sensitive copies", syncSensitive(this), (v, checked) ->
+            getSharedPreferences("pair", MODE_PRIVATE).edit().putBoolean("sync_sensitive", checked).apply());
+        checkbox("Hide Android 'pasted from clipboard' toast", hideClipboardToast(this), (v, checked) -> {
+            getSharedPreferences("pair", MODE_PRIVATE).edit().putBoolean("hide_toast", checked).apply();
+            ShizukuClient.setHideToast(checked);
+            if (checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                    == PackageManager.PERMISSION_GRANTED) {
+                try {
+                    Settings.Secure.putInt(getContentResolver(),
+                        "clipboard_show_access_notifications", checked ? 0 : 1);
+                } catch (Throwable ignored) {}
+            }
         });
-        button("Stop automatic receive", () -> {
-            stopService(new Intent(this, Receiver.class));
-            Toast.makeText(this, "Automatic receive stopped", Toast.LENGTH_SHORT).show();
-        });
-        button("Receive once", () -> startActivity(new Intent(this, SyncActivity.class).setAction("receive")));
-        button("Send current clipboard", () -> startActivity(new Intent(this, SyncActivity.class)));
+
+        // Background receive & manual actions
+        text("4. Sync service & manual actions", 20);
+        if (Receiver.isRunning()) {
+            button("Stop background sync service", () -> {
+                stopService(new Intent(this, Receiver.class));
+                Toast.makeText(this, "Background sync stopped", Toast.LENGTH_SHORT).show();
+            });
+        } else {
+            button("Start background sync service", () -> startReceiverIfPermitted(true));
+        }
+        button("Send current clipboard now", () -> startActivity(new Intent(this, SyncActivity.class)));
+        button("Receive from computer once", () ->
+            startActivity(new Intent(this, SyncActivity.class).setAction("receive")));
         button("Forget computer", () -> {
             stopService(new Intent(this, Receiver.class));
-            getSharedPreferences("pair", MODE_PRIVATE).edit().clear().apply();
-            ClipState.reset();
+            ShizukuClient.stopMonitor(true);
+            getSharedPreferences("pair", MODE_PRIVATE).edit().remove("url").apply();
+            SyncCoordinator.onPairingChanged();
             AutoSyncService.refresh();
             showSetup();
         });
+
         main.postDelayed(refreshStatus, 1000);
     }
 
-    private void startReceiver() {
+    private void startReceiverIfPermitted(boolean requestPrompt) {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                != PackageManager.PERMISSION_GRANTED) {
+            if (requestPrompt) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+            }
+            return;
+        }
         startForegroundService(new Intent(this, Receiver.class));
-        Toast.makeText(this, "Starting automatic receive", Toast.LENGTH_SHORT).show();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (code == 1 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
-            startReceiver();
+        if (code == 1 && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+            startForegroundService(new Intent(this, Receiver.class));
+            showSetup();
+        }
     }
 }

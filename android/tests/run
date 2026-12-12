@@ -36,8 +36,16 @@ with TemporaryDirectory() as tmp:
         "phone 🌱".encode(),
         "phone 🌱".encode(),
         picture.getvalue(),
+        picture.getvalue(),
+        picture.getvalue(),
+        "instant 🌱".encode(),
     ]
-    reads = [("text", item) for item in data[:-1]] + [("image", data[-1])]
+    reads = [("text", item) for item in data[:6]] + [
+        ("image", data[6]),
+        ("image", data[7]),
+        ("image", data[8]),
+        ("text", data[9]),
+    ]
     with (
         bridge.Bridge((bridge.HOST, 0), bridge.Handler) as server,
         patch.object(bridge, "read_desktop", side_effect=reads),
@@ -50,5 +58,5 @@ with TemporaryDirectory() as tmp:
         subprocess.run(
             ["java", "-ea", "-cp", tmp, "io.clipbridge.android.Transport", url], check=True
         )
-        assert [call.args[0] for call in write.call_args_list] == [data[4], data[-1]]
+        assert [call.args[0] for call in write.call_args_list] == [data[4], data[6]]
         server.shutdown()

@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
-# Build a locally signed test APK with JDK 17 and the standard Android SDK.
+# Build a locally signed test APK with JDK 17+ and the standard Android SDK.
 set -euo pipefail
 cd "$(dirname "$0")"
 tools="${ANDROID_HOME:?Set ANDROID_HOME to your Android SDK}/build-tools/35.0.0"
 jar="$ANDROID_HOME/platforms/android-35/android.jar"
+framework_aidl="$ANDROID_HOME/platforms/android-35/framework.aidl"
 out=build
 mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir "$tmp/classes" "$tmp/dex"
+mkdir -p "$tmp/gen" "$tmp/classes" "$tmp/dex"
 "$tools/aapt2" compile --dir res -o "$tmp/res.zip"
-"$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml --java "$tmp" \
+"$tools/aapt2" link -I "$jar" --manifest AndroidManifest.xml --java "$tmp/gen" \
     -o "$tmp/app.apk" "$tmp/res.zip"
-javac -encoding UTF-8 --release 8 -classpath "$jar" -d "$tmp/classes" \
-    src/*.java "$tmp/io/clipbridge/android/R.java"
-"$tools/d8" --lib "$jar" --min-api 29 --output "$tmp/dex" "$tmp/classes/io/clipbridge/android/"*.class
+while IFS= read -r aidl_file; do
+    "$tools/aidl" -Iaidl -p"$framework_aidl" -o"$tmp/gen" "$aidl_file"
+done < <(find aidl -name '*.aidl' | sort)
+mapfile -t java_sources < <(find src "$tmp/gen" -name '*.java' | sort)
+javac -encoding UTF-8 --release 8 -classpath "$jar" -d "$tmp/classes" "${java_sources[@]}"
+mapfile -t class_files < <(find "$tmp/classes" -name '*.class' | sort)
+"$tools/d8" --lib "$jar" --min-api 29 --output "$tmp/dex" "${class_files[@]}"
 zip -jq "$tmp/app.apk" "$tmp/dex/classes.dex"
 "$tools/zipalign" -f 4 "$tmp/app.apk" "$tmp/aligned.apk"
 umask 077

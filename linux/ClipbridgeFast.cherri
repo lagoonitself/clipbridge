@@ -2,32 +2,73 @@
 #include 'actions/web'
 #include 'actions/text'
 #include 'actions/images'
+#include 'actions/documents'
 #include 'actions/crypto'
 
 #question pairing "Paste your private Clipbridge URL." ""
 const endpoint = text(pairing)
 const inputClip = getClipboard()
-const clipType = typeOf(inputClip)
-@kind = "{clipType}"
-@isImage = "no"
-@imgHash = ""
+@itemKind = "text"
+@itemHash = ""
+@fileName = ""
+@fileExt = ""
 @textPayload = ""
 
-if @kind == "Image" || @kind == "Photo" || @kind == "File" || @kind == "Media" {
-    const pictures = getImages(inputClip)
-    if !pictures {
-        alert("Copy one photo, screenshot, or some text first.")
+if inputClip {
+    const clipItem = getFirstItem(inputClip)
+    const clipType = typeOf(clipItem)
+    @kind = "{clipType}"
+
+    const isTextMatch = matchText("^(Text|URL|Rich text|Safari web page|Article|Number|Phone number|Email address|Date|Street address|Location|Dictionary|App Store app|iTunes product|Boolean|Measurement)$", "{@kind}", false)
+    if isTextMatch {
+        const txt = getText(inputClip)
+        @textPayload = "{txt}"
+        @itemKind = "text"
+    } else {
+        const isImgMatch = matchText("^(Image|Photo|Photo media|Live Photo|PNG image|JPEG image|HEIF image|TIFF image|BMP image|WebP image)$", "{@kind}", false)
+        if isImgMatch {
+            const mediaType = getImageDetail(clipItem, "Media Type")
+            @mediaTypeStr = "{mediaType}"
+            if @mediaTypeStr == "Video" {
+                @itemKind = "file"
+            } else {
+                const pictures = getImages(inputClip)
+                if pictures {
+                    const picture = getFirstItem(pictures)
+                    const computedHash = hash(picture, "SHA256")
+                    @itemHash = "{computedHash}"
+                    @itemKind = "image"
+                } else {
+                    @itemKind = "file"
+                }
+            }
+        } else if @kind == "Folder" {
+            alert("Folders cannot be copied directly. Compress it to a ZIP first.")
+            stop()
+        } else {
+            @itemKind = "file"
+        }
+    }
+}
+
+if @itemKind == "image" {
+    const checkImg = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{@itemHash}","mode":"sync"}, {"X-Op":"check"})
+    @result = getDictionary(checkImg)
+} else if @itemKind == "file" {
+    const fileItem = getFirstItem(inputClip)
+    const fExt = getFileDetail(nil, "File Extension")
+    const fName = getName(fileItem)
+    const fHash = hash(fileItem, "SHA256")
+    if !fHash {
+        alert("Copy a photo, file, PDF, or text first.")
         stop()
     }
-    const picture = getFirstItem(pictures)
-    const computedHash = hash(picture, "SHA256")
-    @imgHash = "{computedHash}"
-    @isImage = "yes"
-    const checkImg = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{@imgHash}","mode":"sync"}, {"X-Op":"check"})
-    @result = getDictionary(checkImg)
+    @fileExt = "{fExt}"
+    @fileName = "{fName}"
+    @itemHash = "{fHash}"
+    const checkFile = jsonRequest("{endpoint}", "POST", {"kind":"file","hash":"{@itemHash}","name":"{@fileName}","ext":"{@fileExt}","mode":"sync"}, {"X-Op":"check"})
+    @result = getDictionary(checkFile)
 } else {
-    const txt = getText(inputClip)
-    @textPayload = "{txt}"
     const checkTxt = jsonRequest("{endpoint}", "POST", {"kind":"text","text":"{@textPayload}","mode":"sync"}, {"X-Op":"check"})
     @result = getDictionary(checkTxt)
 }
@@ -40,9 +81,12 @@ const rev0 = getValue(@result, "revision")
 if @action == "choose" {
     menu "Which clipboard should both devices use?" {
         item "Use Omarchy":
-            if @isImage == "yes" {
-                const pullImg = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{@imgHash}","mode":"pull","revision":"{@rev}"}, {"X-Op":"check"})
+            if @itemKind == "image" {
+                const pullImg = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{@itemHash}","mode":"pull","revision":"{@rev}"}, {"X-Op":"check"})
                 @result = getDictionary(pullImg)
+            } else if @itemKind == "file" {
+                const pullFile = jsonRequest("{endpoint}", "POST", {"kind":"file","hash":"{@itemHash}","name":"{@fileName}","ext":"{@fileExt}","mode":"pull","revision":"{@rev}"}, {"X-Op":"check"})
+                @result = getDictionary(pullFile)
             } else {
                 const pullTxt = jsonRequest("{endpoint}", "POST", {"kind":"text","text":"{@textPayload}","mode":"pull","revision":"{@rev}"}, {"X-Op":"check"})
                 @result = getDictionary(pullTxt)
@@ -50,7 +94,7 @@ if @action == "choose" {
             const actPull = getValue(@result, "action")
             @action = "{actPull}"
         item "Use iPhone":
-            if @isImage == "yes" {
+            if @itemKind == "image" || @itemKind == "file" {
                 @action = "upload"
             } else {
                 const pushTxt = jsonRequest("{endpoint}", "POST", {"kind":"text","text":"{@textPayload}","mode":"push","revision":"{@rev}"}, {"X-Op":"check"})
@@ -62,17 +106,25 @@ if @action == "choose" {
 }
 
 if @action == "upload" {
-    const upPictures = getImages(inputClip)
-    const upPicture = getFirstItem(upPictures)
-    const ext = getImageDetail(upPicture, "File Extension")
-    @extStr = "{ext}"
-    if @extStr == "png" || @extStr == "PNG" || @extStr == "jpg" || @extStr == "JPG" || @extStr == "jpeg" || @extStr == "JPEG" {
-        const upRaw = fileRequest("{endpoint}", "POST", upPicture, {"X-Op":"push","X-Hash":"{@imgHash}","X-Revision":"{@rev}"})
-        @result = getDictionary(upRaw)
+    if @itemKind == "file" {
+        const upFileItem = getFirstItem(inputClip)
+        const safeName = urlEncode("{@fileName}")
+        const safeExt = urlEncode("{@fileExt}")
+        const upFile = fileRequest("{endpoint}", "POST", upFileItem, {"X-Op":"push","X-Kind":"file","X-Hash":"{@itemHash}","X-Revision":"{@rev}","X-Filename":"{safeName}","X-Ext":"{safeExt}"})
+        @result = getDictionary(upFile)
     } else {
-        const jpg = convertToJPEG(upPicture, 0.85, false)
-        const upJpg = fileRequest("{endpoint}", "POST", jpg, {"X-Op":"push","X-Hash":"{@imgHash}","X-Revision":"{@rev}"})
-        @result = getDictionary(upJpg)
+        const upPictures = getImages(inputClip)
+        const upPicture = getFirstItem(upPictures)
+        const ext = getImageDetail(upPicture, "File Extension")
+        @extStr = "{ext}"
+        if @extStr == "png" || @extStr == "PNG" || @extStr == "jpg" || @extStr == "JPG" || @extStr == "jpeg" || @extStr == "JPEG" {
+            const upRaw = fileRequest("{endpoint}", "POST", upPicture, {"X-Op":"push","X-Kind":"image","X-Hash":"{@itemHash}","X-Revision":"{@rev}"})
+            @result = getDictionary(upRaw)
+        } else {
+            const jpg = convertToJPEG(upPicture, 0.85, false)
+            const upJpg = fileRequest("{endpoint}", "POST", jpg, {"X-Op":"push","X-Kind":"image","X-Hash":"{@itemHash}","X-Revision":"{@rev}"})
+            @result = getDictionary(upJpg)
+        }
     }
     const actUp = getValue(@result, "action")
     @action = "{actUp}"
@@ -94,7 +146,26 @@ if @action == "download" {
     if afterPics {
         const afterPic = getFirstItem(afterPics)
         const afterHash = hash(afterPic, "SHA256")
-        const ackResp = jsonRequest("{endpoint}", "POST", {"hash":"{afterHash}"}, {"X-Op":"ack"})
+        const ackResp = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{afterHash}"}, {"X-Op":"ack"})
+    }
+    @action = "done"
+} else if @action == "download_file" {
+    const pullFileId = getValue(@result, "id")
+    @dlId = "{pullFileId}"
+    const pullFileName = getValue(@result, "name")
+    @dlName = "{pullFileName}"
+    const dlFile = downloadURL("{endpoint}", {"X-Op":"pull","X-Id":"{@dlId}"})
+    if !dlFile {
+        alert("Could not read the file from Omarchy.")
+        stop()
+    }
+    const namedFile = setName(dlFile, "{@dlName}", true)
+    setClipboard(namedFile)
+    const afterFileClip = getClipboard()
+    if afterFileClip {
+        const afterFileItem = getFirstItem(afterFileClip)
+        const afterFileHash = hash(afterFileItem, "SHA256")
+        const ackFileResp = jsonRequest("{endpoint}", "POST", {"kind":"file","hash":"{afterFileHash}"}, {"X-Op":"ack"})
     }
     @action = "done"
 } else if @action == "copy" {

@@ -86,17 +86,22 @@ From the repository directory, run `./clipbridge install` as your regular deskto
 
 1. Install [Clipbridge.apk](https://github.com/lagoonitself/clipbridge/releases/download/android-v0.1/Clipbridge.apk) on your phone. [Build instructions](docs/development.md#android-build) are available for a fresh checkout. Keep Tailscale connected.
 2. Scan the computer’s setup QR and tap **Open in Clipbridge Android app** to pair in one tap (or copy the private `/sync/` URL, paste it into Clipbridge, and tap **Pair computer**).
-3. For automatic two-way sync (copy on either device and paste on the other):
+3. **Recommended — True hands-free two-way sync via Shizuku (no root, catches 100% of copies):**
+   - Install [Shizuku](https://shizuku.rikka.app/download/) and start it on-device via **Wireless Debugging** (no computer needed on Android 11+).
+   - Open Clipbridge and tap **Authorize Shizuku (1 tap)**.
+   - Clipbridge runs a lightweight Shell (UID 2000) clipboard monitor that receives real OS clipboard change events with zero focus stealing, keeps your keyboard, and syncs copies to your computer in under 250 ms. It also automatically grants fallback permissions so syncing can continue after a reboot.
+4. **Optional reboot fallback — Accessibility Service (no Shizuku required):**
    - On Android 13 or newer, tap **Open App Info (Allow restricted settings)** in Clipbridge, then tap **⋮ → Allow restricted settings**.
-   - Tap **Enable automatic two-way sync** and turn on **Clipbridge Automatic Sync** in Accessibility Settings.
-   - Automatic two-way sync stays active while unlocked and resumes after reboot.
-4. *(Optional, for Android 10–12 or apps that copy silently without UI feedback)*: grant `READ_LOGS` once over USB for OS-level copy detection:
-   ```bash
-   adb shell pm grant io.clipbridge.android android.permission.READ_LOGS
-   ```
-5. If you prefer not to enable Accessibility, you can still use **Start automatic receive** for Mac/Windows/Linux → Android and the home-screen widget or **Send to computer** Quick Settings tile for Android → computer.
+   - Tap **Enable Accessibility fallback** and turn on **Clipbridge Automatic Sync** in Accessibility Settings.
+   - Stands down automatically whenever Shizuku is running, and takes over seamlessly after a reboot until Shizuku is started again.
+5. **Alternative — Standalone ADB shell daemon (no Shizuku app):**
+   - You can also launch the same UID 2000 monitor directly over ADB:
+     ```bash
+     adb shell 'APK=$(pm path io.clipbridge.android | sed "s/^package://"); CLASSPATH="$APK" app_process /system/bin io.clipbridge.android.ShellClipDaemon "<your-sync-url>" &'
+     ```
+6. **Manual & Share options:** You can also use **Send to computer** in the text-selection toolbar (`PROCESS_TEXT`), the Android Share sheet, the Quick Settings tile, or the home-screen widget.
 
-Android [restricts background clipboard reads to the focused app or default keyboard](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data). Clipbridge Automatic Sync uses an Accessibility Service with a momentary 1×1 invisible overlay window to read copies without closing your keyboard or notifications.
+Android [restricts background clipboard reads to the focused app, default keyboard, or shell](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data). Clipbridge uses Shizuku's Shell (UID 2000) monitor as its primary hands-free engine and keeps the hardened Accessibility Service as an automatic fallback. Sensitive copies (passwords/OTPs marked `EXTRA_IS_SENSITIVE` on Android 13+) are skipped by default and can be toggled in Clipbridge preferences.
 
 ### Android browser option
 

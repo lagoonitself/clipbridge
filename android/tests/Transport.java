@@ -31,6 +31,12 @@ public final class Transport {
         byte[] photo = app.request("watch", null, null);
         assert app.type.equals("image/png") && photo.length > 20;
         assert new Link(app.url).request("send", photo, "image/png") == null;
-        System.out.println("Android HTTP transport passed");
+        // Verify long-poll watch (X-Wait) wakes promptly when desktop clipboard changes.
+        long t0 = System.nanoTime();
+        byte[] pushed = app.request("watch", null, null, 4);
+        long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+        assert pushed != null && new String(pushed, StandardCharsets.UTF_8).equals("instant 🌱");
+        assert elapsedMs < 2500 : "Long-poll took too long: " + elapsedMs + "ms";
+        System.out.println("Android HTTP transport passed (long-poll woke in " + elapsedMs + "ms)");
     }
 }
