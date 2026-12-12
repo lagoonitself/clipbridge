@@ -72,6 +72,7 @@ def test_setup():
                 assert get("/pair/wrong")[0] == 403
                 code, body = get("/pair/" + nonce)
                 assert code == 200 and ("/sync/" + token).encode() in body and b"/fast" in body
+                assert b"clipbridge://" in body
                 assert ("/transfer#" + token).encode() in body
                 assert token.encode() not in get("/transfer")[1]
                 ticket.write_text(json.dumps(dict(nonce=nonce, expires=time.time() - 1)))

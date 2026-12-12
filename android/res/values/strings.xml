@@ -1,0 +1,3 @@
+<resources>
+    <string name="auto_sync_description">Detects copies on Android and syncs your clipboard automatically with your paired computer over Tailscale.</string>
+</resources>

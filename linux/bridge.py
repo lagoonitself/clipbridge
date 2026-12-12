@@ -341,6 +341,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404)
             return self.reply(200, json.dumps({"action": "error"}).encode(), "application/json")
 
+    def _note_activity(self, event):
+        callback = getattr(self.server, "on_activity", None)
+        if callback is not None:
+            try:
+                callback(event, self.client_address[0])
+            except Exception:
+                pass
+
     def _transfer(self, op):
         # Start a watch with a baseline. Only transfer subsequent changes.
         self.close_connection = True
@@ -355,13 +363,16 @@ class Handler(BaseHTTPRequestHandler):
                         sent = getattr(self.server, "phone_send", None)
                         self.server.phone_send = None
                         if sent == revision:
+                            self._note_activity("connected")
                             return self.reply(204, revision=revision)
                 if not data or (op == "watch" and (not expected or expected == revision)):
+                    self._note_activity("connected")
                     return self.reply(204, revision=revision)
                 if kind == "image":
                     data, mime = images.for_phone(data)
                 else:
                     mime = "text/plain"
+                self._note_activity("sent")
                 return self.reply(200, data, mime, revision=revision)
             if op != "send" or self.command != "POST" or "Transfer-Encoding" in self.headers:
                 return self.reply(400)
@@ -385,6 +396,7 @@ class Handler(BaseHTTPRequestHandler):
                 revision = self.server.sync.digest(stored or data)
                 if self.client_address[0] == PHONE:
                     self.server.phone_send = revision
+            self._note_activity("received")
             return self.reply(204, revision=revision)
         except (ValueError, OverflowError, OSError, subprocess.SubprocessError):
             return self.reply(422)
@@ -436,8 +448,13 @@ class Handler(BaseHTTPRequestHandler):
                         .read_text(encoding="utf-8")
                         .replace("TOKEN", self.server.token)
                     )
-                    html = html.replace("ADDRESS", base + "/sync/" + self.server.token).replace(
-                        "FAST_URL", base + "/fast"
+                    html = (
+                        html.replace("ADDRESS", base + "/sync/" + self.server.token)
+                        .replace(
+                            "APP_LINK",
+                            f"clipbridge://{HOST}:{self.server.server_port}/sync/{self.server.token}",
+                        )
+                        .replace("FAST_URL", base + "/fast")
                     )
                     return self.reply(200, html.encode(), "text/html")
             except (OSError, ValueError, KeyError, TypeError):

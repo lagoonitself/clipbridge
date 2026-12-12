@@ -24,7 +24,9 @@ public final class Transport {
         Link send = new Link(app.url);
         byte[] phone = "phone 🌱".getBytes(StandardCharsets.UTF_8);
         assert send.request("send", phone, "text/plain") == null;
+        assert send.revision != null && send.revision.matches("[a-f0-9]{64}");
         assert app.request("watch", null, null) == null;
+        assert send.revision.equals(app.revision);
         assert Arrays.equals(phone, send.request("receive", null, null));
         byte[] photo = app.request("watch", null, null);
         assert app.type.equals("image/png") && photo.length > 20;

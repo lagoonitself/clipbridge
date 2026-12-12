@@ -6,13 +6,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.READ_LOGS"/>
     <application android:label="Clipbridge" android:icon="@drawable/bridge"
         android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <activity android:name=".Setup" android:exported="true">
+        <activity android:name=".Setup" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="clipbridge"/>
             </intent-filter>
         </activity>
         <activity android:name=".SyncActivity" android:exported="false"
@@ -21,6 +28,14 @@
             android:excludeFromRecents="true" android:noHistory="true"
             android:configChanges="orientation|screenSize|keyboardHidden"/>
         <service android:name=".Receiver" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+        <service android:name=".AutoSyncService" android:exported="true"
+            android:label="Clipbridge Automatic Sync"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/accessibility"/>
+        </service>
         <service android:name=".SyncTile" android:exported="true"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:icon="@drawable/sync" android:label="Send to computer">

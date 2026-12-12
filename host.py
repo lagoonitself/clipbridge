@@ -33,7 +33,15 @@ from qt_clipboard import Clipboard
 def tailnet():
     cli = shutil.which("tailscale")
     if not cli and sys.platform == "darwin":
-        cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+        for candidate in (
+            "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+            str(Path.home() / "Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+            "/opt/homebrew/bin/tailscale",
+            "/usr/local/bin/tailscale",
+        ):
+            if Path(candidate).is_file():
+                cli = candidate
+                break
     if not cli and sys.platform == "win32":
         cli = str(
             Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tailscale/tailscale.exe"
@@ -75,6 +83,25 @@ class Status(QLabel):
     changed = Signal(str)
 
 
+def forget_all(parent=None):
+    if (
+        QMessageBox.question(parent, "Clipbridge", "Forget all devices and delete their keys?")
+        != QMessageBox.StandardButton.Yes
+    ):
+        return False
+    for name in (
+        "desktops.json",
+        "join.json",
+        "key",
+        "last",
+        "last.phone",
+        "devices.json",
+        "pairing.json",
+    ):
+        (devices.STATE / name).unlink(missing_ok=True)
+    return True
+
+
 def join(app):
     path = devices.STATE / "join.json"
     if path.exists():
@@ -97,6 +124,9 @@ def join(app):
     status = Status("Connecting…")
     status.changed.connect(status.setText)
     layout.addWidget(status)
+    reset_btn = QPushButton("Forget all devices")
+    reset_btn.clicked.connect(lambda: dialog.close() if forget_all(dialog) else None)
+    layout.addWidget(reset_btn)
     dialog.show()
     threading.Thread(target=client.run, args=(status.changed.emit,), daemon=True).start()
     try:
@@ -141,6 +171,11 @@ def window(host, phone, first_run, server=None):
     layout.addWidget(
         QLabel(f"Listening for {phone} over Tailscale.\nMinimize to keep sharing. Close to stop.")
     )
+    status = Status(
+        "Waiting for phone to connect…" if phone else "Ready for invited computers."
+    )
+    status.changed.connect(status.setText)
+    layout.addWidget(status)
     qr = QLabel()
     qr.setAlignment(Qt.AlignmentFlag.AlignCenter)
     layout.addWidget(qr)
@@ -172,6 +207,22 @@ def window(host, phone, first_run, server=None):
     elif first_run:
         toggle()
     if server:
+        seen = {"connected": False}
+
+        def on_activity(event, peer_ip):
+            stamp = time.strftime("%H:%M:%S")
+            if event == "sent":
+                seen["connected"] = True
+                status.changed.emit(f"Connected · Sent copy to {peer_ip} at {stamp}")
+            elif event == "received":
+                seen["connected"] = True
+                status.changed.emit(f"Connected · Received copy from {peer_ip} at {stamp}")
+            elif event == "connected" and not seen["connected"]:
+                seen["connected"] = True
+                status.changed.emit(f"Connected to {peer_ip} · Automatic sync ready")
+
+        server.on_activity = on_activity
+
         add = QPushButton("Invite a computer for automatic sync")
 
         def add_peer():
@@ -182,6 +233,10 @@ def window(host, phone, first_run, server=None):
 
         add.clicked.connect(add_peer)
         layout.addWidget(add)
+
+        reset_btn = QPushButton("Forget all devices")
+        reset_btn.clicked.connect(lambda: dialog.close() if forget_all(dialog) else None)
+        layout.addWidget(reset_btn)
     return dialog
 
 
@@ -228,36 +283,27 @@ def run(app):
     if not lock.tryLock(0):
         raise ValueError("Close the running Clipbridge host first.")
     if getattr(sys, "frozen", False) and not sys.argv[1:]:
-        options = {
-            "Connect a phone": [],
-            "Host computers only": ["--desktop-only"],
-            "Join a computer": ["--join"],
-            "Forget all devices": ["--reset"],
-        }
-        default = 2 if (devices.STATE / "join.json").exists() and not devices.CONFIG.exists() else 0
-        choice, ok = QInputDialog.getItem(
-            None, "Clipbridge", "Choose how to connect", list(options), default, False
-        )
-        if not ok:
-            return 0
-        sys.argv[1:] = options[choice]
+        if devices.CONFIG.exists():
+            sys.argv[1:] = []
+        elif (devices.STATE / "join.json").exists():
+            sys.argv[1:] = ["--join"]
+        else:
+            options = {
+                "Connect a phone": [],
+                "Host computers only": ["--desktop-only"],
+                "Join a computer": ["--join"],
+                "Forget all devices": ["--reset"],
+            }
+            choice, ok = QInputDialog.getItem(
+                None, "Clipbridge", "Choose how to connect", list(options), 0, False
+            )
+            if not ok:
+                return 0
+            sys.argv[1:] = options[choice]
     if sys.argv[1:] == ["--join"]:
         return join(app)
     if sys.argv[1:] == ["--reset"]:
-        if (
-            QMessageBox.question(None, "Clipbridge", "Forget all devices and delete their keys?")
-            == QMessageBox.StandardButton.Yes
-        ):
-            for name in (
-                "desktops.json",
-                "join.json",
-                "key",
-                "last",
-                "last.phone",
-                "devices.json",
-                "pairing.json",
-            ):
-                (devices.STATE / name).unlink(missing_ok=True)
+        forget_all()
         return 0
     pair = select_pair()
     if not pair:

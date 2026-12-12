@@ -2,12 +2,9 @@ package io.clipbridge.android;
 
 import android.app.*;
 import android.content.*;
-import android.net.Uri;
 import android.os.Bundle;
 import android.view.WindowManager;
 import android.widget.*;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
 
 public final class SyncActivity extends Activity {
     private boolean started;
@@ -39,33 +36,25 @@ public final class SyncActivity extends Activity {
         }
         boolean receive = "receive".equals(getIntent().getAction());
         ClipData clip = receive ? null : getSystemService(ClipboardManager.class).getPrimaryClip();
+        long timestamp = clip != null && clip.getDescription() != null
+            ? clip.getDescription().getTimestamp() : 0;
         new Thread(() -> {
             try {
-                Link link = new Link(address);
                 if (receive) {
+                    Link link = new Link(address);
                     byte[] data = link.request("receive", null, null);
                     if (data == null) { done("Computer clipboard is empty"); return; }
                     if (!closed) Pictures.copy(this, link.type, data);
                     done("Copied to phone");
                 } else {
                     if (clip == null || clip.getItemCount() == 0) { done("Copy something first"); return; }
-                    ClipData.Item item = clip.getItemAt(0);
-                    Uri uri = item.getUri();
-                    String type = "text/plain";
-                    byte[] data;
-                    if (uri != null && "content".equals(uri.getScheme())
-                            && clip.getDescription().hasMimeType("image/*")) {
-                        type = getContentResolver().getType(uri);
-                        if (type == null || !type.startsWith("image/")) throw new IOException();
-                        data = Link.read(getContentResolver().openInputStream(uri), Link.MAX);
-                    } else if (item.getText() != null) {
-                        String text = item.getText().toString();
-                        if (text.contains(address)) { done("Copy something other than the pairing URL"); return; }
-                        data = text.getBytes(StandardCharsets.UTF_8);
-                    } else { done("Copy text or a supported picture"); return; }
-                    if (!closed) link.request("send", data, type);
+                    ClipState.Payload payload = ClipState.extract(this, clip, address);
+                    if (payload == null) { done("Copy text or a supported picture"); return; }
+                    if (!closed) ClipState.send(address, payload, timestamp);
                     done("Copied to computer");
                 }
+            } catch (ClipState.PairingUrlException error) {
+                done("Copy something other than the pairing URL");
             } catch (Exception error) {
                 done("Transfer failed. Check the clipboard, pairing and Tailscale.");
             }

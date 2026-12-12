@@ -11,7 +11,7 @@ import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 
 public final class Pictures extends ContentProvider {
-    private static final String AUTHORITY = "io.clipbridge.android.pictures";
+    static final String AUTHORITY = "io.clipbridge.android.pictures";
 
     static void copy(Context context, String mime, byte[] data) throws IOException {
         ClipboardManager clipboard = context.getSystemService(ClipboardManager.class);
@@ -29,6 +29,7 @@ public final class Pictures extends ContentProvider {
         } else if (mime != null && mime.startsWith("text/plain")) {
             item = ClipData.newPlainText("Clipbridge", new String(data, StandardCharsets.UTF_8));
         } else throw new IOException("Unknown format");
+        ClipState.recordRemote(ClipState.sha256(data));
         clipboard.setPrimaryClip(item);
     }
 

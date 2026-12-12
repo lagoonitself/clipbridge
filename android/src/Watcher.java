@@ -1,0 +1,124 @@
+package io.clipbridge.android;
+
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.os.PowerManager;
+import java.util.*;
+
+final class Watcher {
+    interface Listener {
+        void onState(boolean connected, String status);
+    }
+
+    private static final Set<Listener> listeners = new LinkedHashSet<>();
+    private static Context appContext;
+    private static Thread worker;
+    private static volatile boolean running;
+    private static boolean lastConnected;
+    private static String lastStatus = "Connecting…";
+
+    static synchronized void start(Context context, Listener listener) {
+        appContext = context.getApplicationContext();
+        listeners.add(listener);
+        if (worker == null || !running) {
+            running = true;
+            lastConnected = false;
+            lastStatus = "Connecting…";
+            worker = new Thread(Watcher::loop, "ClipbridgeWatcher");
+            worker.start();
+        } else {
+            listener.onState(lastConnected, lastStatus);
+        }
+    }
+
+    static synchronized void stop(Listener listener) {
+        listeners.remove(listener);
+        if (listeners.isEmpty()) {
+            running = false;
+            if (worker != null) {
+                worker.interrupt();
+                worker = null;
+            }
+        }
+    }
+
+    static synchronized void wake() {
+        if (worker != null) worker.interrupt();
+    }
+
+    static boolean unlocked(Context context) {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+        return power != null && keyguard != null
+            && power.isInteractive() && !keyguard.isDeviceLocked();
+    }
+
+    private static void notifyState(boolean connected, String status) {
+        List<Listener> copy;
+        synchronized (Watcher.class) {
+            if (connected == lastConnected && status.equals(lastStatus)) return;
+            lastConnected = connected;
+            lastStatus = status;
+            copy = new ArrayList<>(listeners);
+        }
+        for (Listener l : copy) l.onState(connected, status);
+    }
+
+    private static void loop() {
+        String activeUrl = "";
+        Link link = null;
+        while (running) {
+            int delay = 2000;
+            try {
+                Context context = appContext;
+                String url = Setup.address(context);
+                if (url.isEmpty()) {
+                    link = null;
+                    activeUrl = "";
+                    notifyState(false, "Pair a computer first");
+                    delay = 3000;
+                } else {
+                    if (!url.equals(activeUrl)) {
+                        activeUrl = url;
+                        link = null;
+                    }
+                    if (unlocked(context)) {
+                        if (link == null) link = new Link(url);
+                        String known = ClipState.serverRevision();
+                        if (known != null && !known.equals(link.revision)) {
+                            link.revision = known;
+                        }
+                        String previous = link.revision;
+                        byte[] data = link.request("watch", null, null);
+                        if (!running) break;
+                        if (data != null) {
+                            String next = link.revision;
+                            link.revision = previous;
+                            String digest = ClipState.sha256(data);
+                            if (ClipState.isSameAsLocalSend(digest)) {
+                                link.revision = next;
+                                ClipState.recordServerRevision(next);
+                            } else if (unlocked(context)) {
+                                Pictures.copy(context, link.type, data);
+                                link.revision = next;
+                                ClipState.recordServerRevision(next);
+                            }
+                        } else {
+                            ClipState.recordServerRevision(link.revision);
+                        }
+                        notifyState(true, "Receiving new copies while unlocked");
+                    }
+                }
+            } catch (Exception error) {
+                if (!running) break;
+                notifyState(false, "Could not receive. Retrying…");
+                delay = 8000;
+            }
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException e) {
+                if (!running) break;
+            }
+        }
+    }
+}

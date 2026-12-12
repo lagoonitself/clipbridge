@@ -1,26 +1,29 @@
 <!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clipbridge Fast</title>
+<title>Clipbridge Setup</title>
 <style>
 body{font:17px/1.5 -apple-system,system-ui,sans-serif;background:#0e1518;color:#f3f7f8;padding:24px 16px;max-width:480px;margin:0 auto}
 h2{margin:0 0 8px}
 p{color:#9eb7be;margin:0 0 18px}
 textarea{width:100%;padding:12px;border:1px solid #293c42;border-radius:12px;box-sizing:border-box;font:13px/1.4 ui-monospace,monospace;background:#162226;color:#d6ece8;word-break:break-all;margin-bottom:12px}
 button,a.btn{display:block;width:100%;padding:16px;border:0;border-radius:14px;box-sizing:border-box;font-size:17px;font-weight:700;text-align:center;text-decoration:none;margin-bottom:12px}
-button{background:#7ef0c4;color:#0b1a16}
-a.btn{background:#21353b;color:#f3f7f8;border:1px solid #35545d}
+button,a.primary{background:#7ef0c4;color:#0b1a16}
+a.btn:not(.primary){background:#21353b;color:#f3f7f8;border:1px solid #35545d}
 #msg{color:#7ef0c4;min-height:1.4em;font-weight:600}
 ol{padding-left:20px;color:#c3d7dc}
 li{margin-bottom:8px}
 </style>
 <h2>Clipbridge</h2>
-<a class="btn" href="/transfer#TOKEN">Open Android transfer page</a>
-<p>Bookmark the transfer page on your own phone. The bookmark contains your private key.</p>
-<h3>Android app or iPhone shortcut</h3>
+<h3>Android</h3>
+<a class="btn primary" href="APP_LINK">Open in Clipbridge Android app</a>
+<p>Pairs automatically in one tap. Then enable <b>Clipbridge Automatic Sync</b> in Accessibility Settings for hands-free two-way copy and paste.</p>
+<a class="btn" href="/transfer#TOKEN">Open Android browser page</a>
+<p>Prefer no app? Bookmark the browser page on your phone. The bookmark contains your private key.</p>
+<h3>Manual URL or iPhone shortcut</h3>
 <p>Set up once. Keep your private URL and configured shortcut to yourself.</p>
 <textarea readonly rows="3" id="address">ADDRESS</textarea>
 <button id="copy">1. Copy private URL</button>
 <p id="msg"></p>
-<p>On Android, paste the private URL in the Clipbridge app and tap <b>Pair computer</b>. Choose <b>Start automatic receive</b> for hands-free desktop copies.</p>
+<p>On Android, you can also paste this URL manually in the Clipbridge app and tap <b>Pair computer</b>.</p>
 <h3>iPhone · Clipbridge Fast</h3>
 <a class="btn" href="FAST_URL">2. Download Clipbridge Fast</a>
 <ol>

@@ -5,8 +5,7 @@ Copy text or a picture on Windows or Mac and paste it on another connected compu
 | Direction | What you do after setup |
 | --- | --- |
 | Windows ↔ Mac | Copy on one computer and paste on the other |
-| Windows, Mac or Linux → Android | Enable automatic receive once per session, then copy and paste |
-| Android → Windows, Mac or Linux | Copy, tap the Clipbridge widget or **Send to computer** tile, then paste |
+| Windows, Mac or Linux ↔ Android | Enable **Clipbridge Automatic Sync** once, then copy on either device and paste on the other |
 | Windows, Mac or Linux ↔ iPhone | Run Clipbridge Fast on the phone, optionally with the Action Button |
 
 The Windows, Mac and Android apps are experimental. Linux on Wayland supports the phone flows. The browser transfer page remains available for manual transfers.
@@ -29,7 +28,7 @@ Choose your computer below. Linux users and developers running from source shoul
 
 On Windows, run the downloaded installer and open Clipbridge from Start. On Mac, open the disk image, drag Clipbridge into Applications and launch it there. Check **Apple menu → About This Mac** if you’re unsure which download to use. An Apple M-series chip means Apple silicon.
 
-Choose **Connect a phone**, select the phone by name and Tailscale IP, then scan the QR within 15 minutes. Use **Show setup QR** to reopen pairing. Minimize the window while sharing. Close the app to stop. Choose **Forget all devices** at startup to revoke saved keys.
+Choose **Connect a phone**, select the phone by name and Tailscale IP, then scan the QR within 15 minutes. After pairing once, reopening Clipbridge starts sharing immediately with live connection status. Use **Show setup QR** to reopen pairing, minimize the window while sharing, and close the app to stop. Click **Forget all devices** in the window to revoke saved keys or switch modes.
 
 For [computer-to-computer sync](#automatic-windows-and-mac-sync), you can skip phone setup.
 
@@ -86,16 +85,22 @@ From the repository directory, run `./clipbridge install` as your regular deskto
 ### Android app (Android 10 or newer)
 
 1. Install [Clipbridge.apk](https://github.com/lagoonitself/clipbridge/releases/download/android-v0.1/Clipbridge.apk) on your phone. [Build instructions](docs/development.md#android-build) are available for a fresh checkout. Keep Tailscale connected.
-2. Scan the computer’s setup QR, tap **Copy private URL**, then open Clipbridge. Paste that URL and tap **Pair computer**.
-3. Tap **Start automatic receive** and allow notifications. Wait until the notification shows it’s receiving. Copy a new item on your computer, then paste it into an Android app. The receiver checks every two seconds while the screen is on and unlocked. To fetch existing content immediately use **Receive once**.
-4. To send back, add the Clipbridge widget to your home screen or **Send to computer** to Quick Settings. Copy text or a compatible image and tap the widget or tile. A brief foreground window reads the clipboard. This replaces the computer clipboard and propagates to joined computers.
-5. Stop automatic receiving in the app or notification. Restart it after reboot or if Android ends the service. Network delays, power restrictions and app image support can affect transfers.
+2. Scan the computer’s setup QR and tap **Open in Clipbridge Android app** to pair in one tap (or copy the private `/sync/` URL, paste it into Clipbridge, and tap **Pair computer**).
+3. For automatic two-way sync (copy on either device and paste on the other):
+   - On Android 13 or newer, tap **Open App Info (Allow restricted settings)** in Clipbridge, then tap **⋮ → Allow restricted settings**.
+   - Tap **Enable automatic two-way sync** and turn on **Clipbridge Automatic Sync** in Accessibility Settings.
+   - Automatic two-way sync stays active while unlocked and resumes after reboot.
+4. *(Optional, for Android 10–12 or apps that copy silently without UI feedback)*: grant `READ_LOGS` once over USB for OS-level copy detection:
+   ```bash
+   adb shell pm grant io.clipbridge.android android.permission.READ_LOGS
+   ```
+5. If you prefer not to enable Accessibility, you can still use **Start automatic receive** for Mac/Windows/Linux → Android and the home-screen widget or **Send to computer** Quick Settings tile for Android → computer.
 
-Android [restricts clipboard reads to the focused app or default keyboard](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data). Clipbridge uses a normal app with no keyboard or accessibility service. There is no automatic background upload from Android.
+Android [restricts background clipboard reads to the focused app or default keyboard](https://developer.android.com/about/versions/10/privacy/changes#clipboard-data). Clipbridge Automatic Sync uses an Accessibility Service with a momentary 1×1 invisible overlay window to read copies without closing your keyboard or notifications.
 
 ### Android browser option
 
-Tap **Open Android transfer page** and bookmark the page that opens. Keep that bookmark private. It contains a long-lived key. Close the setup tab.
+Tap **Open Android browser page** and bookmark the page that opens. Keep that bookmark private. It contains a long-lived key. Close the setup tab.
 
 - **Phone to computer** — Paste text into the page and tap **Send text**, or choose a picture and tap **Send picture**. This replaces the computer clipboard. Paste in your desktop app.
 - **Computer to phone** — Copy text or an image on the desktop and tap **Receive from computer**. Tap **Copy text** or select the text and copy manually. Press and hold a picture to copy or save it, depending on your browser.
