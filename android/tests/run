@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+import io
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+from unittest.mock import patch
+from PIL import Image
+
+root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "linux"))
+import bridge
+
+with TemporaryDirectory() as tmp:
+    subprocess.run(
+        [
+            "javac",
+            "-encoding",
+            "UTF-8",
+            "-d",
+            tmp,
+            root / "android/src/Link.java",
+            root / "android/tests/Transport.java",
+        ],
+        check=True,
+    )
+    bridge.HOST = bridge.PHONE = "127.0.0.1"
+    picture = io.BytesIO()
+    Image.new("RGB", (10, 10), "green").save(picture, "PNG")
+    data = [
+        b"before",
+        b"before",
+        "desktop 🌱".encode(),
+        "desktop 🌱".encode(),
+        "phone 🌱".encode(),
+        "phone 🌱".encode(),
+        picture.getvalue(),
+    ]
+    reads = [("text", item) for item in data[:-1]] + [("image", data[-1])]
+    with (
+        bridge.Bridge((bridge.HOST, 0), bridge.Handler) as server,
+        patch.object(bridge, "read_desktop", side_effect=reads),
+        patch.object(bridge, "write_text", return_value=None) as write,
+    ):
+        server.token = "a" * 32
+        server.sync = bridge.Sync(server.token, Path(tmp) / "last")
+        Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/sync/{server.token}"
+        subprocess.run(
+            ["java", "-ea", "-cp", tmp, "io.clipbridge.android.Transport", url], check=True
+        )
+        assert [call.args[0] for call in write.call_args_list] == [data[4], data[-1]]
+        server.shutdown()

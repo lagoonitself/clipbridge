@@ -1,4 +1,4 @@
-"""On-demand clipboard exchange between a Wayland session and one Tailscale phone."""
+"""On-demand clipboard exchange between a desktop and one Tailscale phone."""
 
 import json
 import os
@@ -16,6 +16,7 @@ import images
 from sync_clip import Sync
 
 lock = threading.Lock()
+clipboard = None  # Windows and macOS supply a GUI-thread adapter.
 
 HOST = PHONE = None
 PORT = 8732
@@ -44,6 +45,8 @@ def key():
 
 
 def read_desktop():
+    if clipboard is not None:
+        return clipboard.read()
     listing = subprocess.run(["wl-paste", "--list-types"], capture_output=True, timeout=3)
     if listing.returncode:
         if b"Nothing is copied" in listing.stderr:
@@ -92,6 +95,8 @@ def write_text(data):
         raise ValueError
     if not is_image:
         data.decode()
+    if clipboard is not None:
+        return clipboard.write(data)
     mime = "image/png" if is_image else "text/plain;charset=utf-8"
     subprocess.run(
         ["wl-copy", "--type", mime],
@@ -104,6 +109,9 @@ def write_text(data):
 
 
 def notify(message):
+    if clipboard is not None:
+        return
+
     # Notifications must not block the HTTP response or include clipboard data.
     def send():
         try:
@@ -119,7 +127,7 @@ def notify(message):
 
 
 def read_upload(stream, size):
-    timer = threading.Timer(4, notify, args=("Receiving from iPhone… Keep the shortcut running.",))
+    timer = threading.Timer(4, notify, args=("Receiving from phone…",))
     timer.start()
     try:
         data = stream.read(size)
@@ -131,7 +139,7 @@ def read_upload(stream, size):
 
 
 def read_chunked(stream, max_size):
-    timer = threading.Timer(4, notify, args=("Receiving from iPhone… Keep the shortcut running.",))
+    timer = threading.Timer(4, notify, args=("Receiving from phone…",))
     timer.start()
     buf = bytearray()
     try:
@@ -170,7 +178,7 @@ class Bridge(ThreadingHTTPServer):
             request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         except OSError:
             pass
-        return address[0] == PHONE
+        return address[0] == PHONE or address[0] in getattr(self, "desktops", {})
 
     def handle_error(self, request, client_address):
         print("Transfer interrupted.", flush=True)
@@ -182,7 +190,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, code, data=b"", kind="text/plain", filename=None, inline=False):
+    def reply(self, code, data=b"", kind="text/plain", filename=None, inline=False, revision=None):
         self.send_response(code)
         if kind == "application/octet-stream":
             name = filename or "Clipbridge Fast.shortcut"
@@ -195,13 +203,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", kind)
         else:
             self.send_header("Content-Type", kind + "; charset=utf-8")
+        if revision:
+            self.send_header("X-Revision", revision)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src blob:; frame-ancestors 'none'; base-uri 'none'",
         )
         if self.close_connection:
             self.send_header("Connection", "close")
@@ -224,7 +234,12 @@ class Handler(BaseHTTPRequestHandler):
     def _authed_sync_path(self):
         # Shortcuts may percent-encode whitespace copied with a wrapped URL.
         path = b"".join(unquote_to_bytes(self.path).split())
-        return secrets.compare_digest(path, ("/sync/" + self.server.token).encode())
+        token = (
+            self.server.token
+            if self.client_address[0] == PHONE
+            else self.server.desktops.get(self.client_address[0])
+        )
+        return bool(token) and secrets.compare_digest(path, ("/sync/" + token).encode())
 
     def _handle_v2(self, op):
         t0 = time.perf_counter()
@@ -326,9 +341,79 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404)
             return self.reply(200, json.dumps({"action": "error"}).encode(), "application/json")
 
+    def _transfer(self, op):
+        # Start a watch with a baseline. Only transfer subsequent changes.
+        self.close_connection = True
+        try:
+            expected = self.headers.get("X-Revision")
+            if op in ("receive", "watch") and self.command == "GET":
+                with lock:
+                    kind, data = read_desktop()
+                    revision = self.server.sync.digest(data) if op == "watch" else None
+                    # Avoid echoing a phone send back over a newer, unsent phone copy.
+                    if op == "watch" and self.client_address[0] == PHONE:
+                        sent = getattr(self.server, "phone_send", None)
+                        self.server.phone_send = None
+                        if sent == revision:
+                            return self.reply(204, revision=revision)
+                if not data or (op == "watch" and (not expected or expected == revision)):
+                    return self.reply(204, revision=revision)
+                if kind == "image":
+                    data, mime = images.for_phone(data)
+                else:
+                    mime = "text/plain"
+                return self.reply(200, data, mime, revision=revision)
+            if op != "send" or self.command != "POST" or "Transfer-Encoding" in self.headers:
+                return self.reply(400)
+            mime = self.headers.get_content_type()
+            size = int(self.headers.get("Content-Length", "0"))
+            if mime != "text/plain" and mime not in IMAGE_MIMES:
+                return self.reply(415)
+            if not 0 < size <= (LIMIT if mime == "text/plain" else images.IMAGE_LIMIT):
+                return self.reply(413)
+            data = read_upload(self.rfile, size)
+            if mime == "text/plain":
+                data.decode()
+                if self.server.token.encode() in data or b"\0" in data:
+                    return self.reply(400)
+            else:
+                data = images.to_wayland_png(data)
+            with lock:
+                if expected and self.server.sync.digest(read_desktop()[1]) != expected:
+                    return self.reply(409)
+                stored = write_text(data)
+                revision = self.server.sync.digest(stored or data)
+                if self.client_address[0] == PHONE:
+                    self.server.phone_send = revision
+            return self.reply(204, revision=revision)
+        except (ValueError, OverflowError, OSError, subprocess.SubprocessError):
+            return self.reply(422)
+
     def do_GET(self):
         if not self._check_host():
             return
+        if self.client_address[0] != PHONE:
+            # Separate desktop credentials never grant access to phone setup or sync state.
+            if (
+                self.command == "GET"
+                and self.path == "/join"
+                and self.headers.get("X-Op") == "join"
+            ):
+                with lock:
+                    expiry = self.server.invites.pop(self.client_address[0], 0)
+                    if expiry > time.monotonic():
+                        return self.reply(
+                            200, self.server.desktops[self.client_address[0]].encode()
+                        )
+            op = self.headers.get("X-Op")
+            if op in ("watch", "send") and self._authed_sync_path():
+                return self._transfer(op)
+            self.close_connection = True
+            return self.reply(403)
+        if self.command == "GET" and self.path == "/transfer":
+            return self.reply(
+                200, Path(__file__).with_name("transfer.html").read_bytes(), "text/html"
+            )
         if self.command == "GET" and self.path == "/fast":
             fast_path = Path(__file__).with_name("ClipbridgeFast.shortcut")
             if fast_path.exists():
@@ -344,8 +429,13 @@ class Handler(BaseHTTPRequestHandler):
                 if time.time() < ticket["expires"] and secrets.compare_digest(
                     self.path.encode(), ("/pair/" + ticket["nonce"]).encode()
                 ):
-                    base = f"http://{HOST}:{PORT}"
-                    html = Path(__file__).with_name("setup.html").read_text()
+                    base = f"http://{HOST}:{self.server.server_port}"
+                    html = (
+                        Path(__file__)
+                        .with_name("setup.html")
+                        .read_text(encoding="utf-8")
+                        .replace("TOKEN", self.server.token)
+                    )
                     html = html.replace("ADDRESS", base + "/sync/" + self.server.token).replace(
                         "FAST_URL", base + "/fast"
                     )
@@ -355,6 +445,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(403)
         op = (self.headers.get("X-Op") or "").strip().lower()
         if self._authed_sync_path():
+            if op in ("send", "receive", "watch"):
+                return self._transfer(op)
             if op:
                 return self._handle_v2(op)
             if self.command == "POST":

@@ -49,7 +49,7 @@ ApplicationWindow {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 text: [qsTr("Checking connection…"), qsTr("Ready to sync"), qsTr("Listener unavailable"),
-                       qsTr("Connect Tailscale"), qsTr("iPhone offline")][backend.status+1] || qsTr("Check failed")
+                       qsTr("Connect Tailscale"), qsTr("Phone offline")][backend.status+1] || qsTr("Check failed")
                 font.pixelSize: 26
                 font.bold: true
             }
@@ -57,8 +57,8 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
-                text: backend.status === 0 ? qsTr("Copy text or an image on either device, hold the iPhone Action Button, then paste on the other device.")
-                      : backend.status === 3 ? qsTr("Open Tailscale on your iPhone and connect.")
+                text: backend.status === 0 ? qsTr("Run Clipbridge Fast on iPhone or open your transfer bookmark on Android.")
+                      : backend.status === 3 ? qsTr("Open Tailscale on your phone and connect.")
                       : backend.status === 2 ? qsTr("Check Tailscale on this computer.")
                       : backend.status === -1 ? qsTr("Checking Tailscale and the clipboard listener.")
                       : qsTr("Check the Clipbridge socket and your desktop session.")

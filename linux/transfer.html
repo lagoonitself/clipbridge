@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clipbridge</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:24px 20px;max-width:480px;background:#0e1518;color:#f3f7f8;font:16px/1.5 system-ui,sans-serif;color-scheme:dark}
+h1{font-size:26px;margin:0}
+p{color:#b4c9ce;margin:4px 0 16px}
+fieldset{padding:0;border:0;margin:0;min-width:0}
+button,textarea,input{display:block;width:100%;margin:12px 0;font:inherit}
+button,textarea{background:#162226;color:inherit;border:1px solid #35545d;border-radius:12px;padding:13px}
+button{font-weight:650;cursor:pointer}
+button:disabled{opacity:.55}
+#receive,#send{background:#7ef0c4;color:#0b1a16}
+img{max-width:100%;border-radius:8px}
+hr{border:0;border-top:1px solid #35545d;margin:22px 0}
+#status{color:#7ef0c4;min-height:1.5em}
+</style>
+<h1>Clipbridge</h1>
+<p>Bookmark this private page on your phone.</p>
+<p role="status" id="status"></p>
+<fieldset>
+<button id="receive">Receive from computer</button>
+<section hidden>
+<textarea readonly rows="4" aria-label="Received text"></textarea>
+<button id="copy">Copy text</button>
+<img hidden alt="Received image">
+</section>
+<hr>
+<label>Send to computer<textarea id="draft" rows="4" placeholder="Paste text here"></textarea></label>
+<button id="send">Send text</button>
+<label>Or choose a picture<input type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/tiff"></label>
+<button id="picture" disabled>Send picture</button>
+</fieldset>
+<script>
+const $ = selector => document.querySelector(selector)
+const key = location.hash.slice(1)
+const statusLine = $('#status'), panel = $('section'), output = $('textarea[readonly]')
+const file = $('input'), image = $('img')
+if (!/^[\w-]{32}$/.test(key)) {
+  $('fieldset').disabled = true
+  statusLine.textContent = 'Open the private link from setup again.'
+}
+async function transfer(body) {
+  const sending = body !== undefined
+  $('fieldset').disabled = true
+  statusLine.textContent = sending ? 'Sending…' : 'Receiving…'
+  panel.hidden = true
+  output.value = ''
+  if (image.src) URL.revokeObjectURL(image.src)
+  image.removeAttribute('src')
+  try {
+    const response = await fetch('/sync/' + key, {
+      method: sending ? 'POST' : 'GET',
+      headers: {'X-Op': sending ? 'send' : 'receive'},
+      body, redirect: 'error'
+    })
+    if (!response.ok) {
+      statusLine.textContent = response.status === 403 ? 'Pair this phone again.' :
+        'Transfer failed. Try plain text up to 1 MiB or a supported picture up to 32 MiB.'
+      return
+    }
+    if (sending) {
+      statusLine.textContent = 'Sent. Paste on your computer.'
+      if (typeof body === 'string') $('#draft').value = ''
+      else { file.value = ''; $('#picture').disabled = true }
+      return
+    }
+    if (response.status === 204) {
+      statusLine.textContent = 'Copy something on your computer first.'
+      return
+    }
+    const picture = response.headers.get('Content-Type').startsWith('image/')
+    image.hidden = !picture
+    output.hidden = $('#copy').hidden = picture
+    if (picture) image.src = URL.createObjectURL(await response.blob())
+    else output.value = await response.text()
+    panel.hidden = false
+    statusLine.textContent = picture ? 'Press and hold the picture to copy or save it.' : 'Ready to copy.'
+  } catch {
+    statusLine.textContent = 'Check Tailscale and make sure Clipbridge is running.'
+  } finally {
+    $('fieldset').disabled = false
+  }
+}
+$('#receive').onclick = () => transfer()
+$('#send').onclick = () => {
+  if ($('#draft').value) transfer($('#draft').value)
+  else statusLine.textContent = 'Paste some text first.'
+}
+file.onchange = () => { $('#picture').disabled = !file.files.length }
+$('#picture').onclick = () => transfer(file.files[0])
+$('#copy').onclick = () => {
+  output.focus()
+  output.select()
+  let copied = false
+  try { copied = document.execCommand('copy') } catch {}
+  statusLine.textContent = copied ? 'Copied.' : 'Choose Copy from the selection menu.'
+}
+</script>
+</html>

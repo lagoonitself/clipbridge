@@ -23,7 +23,7 @@ def test_setup():
         )
         for name, body in {
             "systemctl": 'echo "$@" >> "$HOME/systemctl.log"',
-            "tailscale": """echo '{"BackendState":"Running","Self":{"TailscaleIPs":["100.64.0.1"],"Online":true},"Peer":{"a":{"OS":"iOS","TailscaleIPs":["100.64.0.2"],"Online":true},"b":{"OS":"linux","TailscaleIPs":["100.64.0.3"]}}}' """,
+            "tailscale": """echo '{"BackendState":"Running","Self":{"TailscaleIPs":["100.64.0.1"],"Online":true},"Peer":{"a":{"OS":"iOS","TailscaleIPs":["100.64.0.2"],"Online":true},"c":{"OS":"Android","TailscaleIPs":["100.64.0.4"],"Online":true},"b":{"OS":"linux","TailscaleIPs":["100.64.0.3"]}}}' """,
         }.items():
             path = home / name
             path.write_text("#!/bin/sh\n" + body + "\n")
@@ -72,11 +72,17 @@ def test_setup():
                 assert get("/pair/wrong")[0] == 403
                 code, body = get("/pair/" + nonce)
                 assert code == 200 and ("/sync/" + token).encode() in body and b"/fast" in body
+                assert ("/transfer#" + token).encode() in body
+                assert token.encode() not in get("/transfer")[1]
                 ticket.write_text(json.dumps(dict(nonce=nonce, expires=time.time() - 1)))
                 assert get("/pair/" + nonce)[0] == 403
             server.shutdown()
         call("uninstall", "--purge")
         assert not unit.exists() and not (state / "key").exists() and not ticket.exists()
+        call("install", "--phone", "100.64.0.4")
+        assert json.loads((state / "devices.json").read_text())["phone"] == "100.64.0.4"
+        assert (app / "transfer.html").exists()
+        call("uninstall", "--purge")
         print("Setup, expiry, upgrade and removal passed")
 
 

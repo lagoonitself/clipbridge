@@ -1,0 +1,34 @@
+package io.clipbridge.android;
+
+import java.io.IOException;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+
+public final class Transport {
+    public static void main(String[] args) throws Exception {
+        String suffix = ":8732/sync/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        new Link("http://100.64.0.1" + suffix);
+        for (String host : new String[]{"100.63.0.1", "100.128.0.1", "100.64.0.999", "localhost", "100.65.0.1@evil.com"}) {
+            try {
+                new Link("http://" + host + suffix);
+                throw new AssertionError();
+            } catch (IOException expected) {}
+        }
+        Link app = new Link(new URL(args[0]));
+        assert app.request("watch", null, null) == null;
+        assert app.request("watch", null, null) == null;
+        byte[] text = app.request("watch", null, null);
+        assert new String(text, StandardCharsets.UTF_8).equals("desktop 🌱");
+        assert app.request("watch", null, null) == null;
+        Link send = new Link(app.url);
+        byte[] phone = "phone 🌱".getBytes(StandardCharsets.UTF_8);
+        assert send.request("send", phone, "text/plain") == null;
+        assert app.request("watch", null, null) == null;
+        assert Arrays.equals(phone, send.request("receive", null, null));
+        byte[] photo = app.request("watch", null, null);
+        assert app.type.equals("image/png") && photo.length > 20;
+        assert new Link(app.url).request("send", photo, "image/png") == null;
+        System.out.println("Android HTTP transport passed");
+    }
+}

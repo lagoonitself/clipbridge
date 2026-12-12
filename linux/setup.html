@@ -12,17 +12,22 @@ a.btn{background:#21353b;color:#f3f7f8;border:1px solid #35545d}
 ol{padding-left:20px;color:#c3d7dc}
 li{margin-bottom:8px}
 </style>
-<h2>Clipbridge Fast</h2>
+<h2>Clipbridge</h2>
+<a class="btn" href="/transfer#TOKEN">Open Android transfer page</a>
+<p>Bookmark the transfer page on your own phone. The bookmark contains your private key.</p>
+<h3>Android app or iPhone shortcut</h3>
 <p>Set up once. Keep your private URL and configured shortcut to yourself.</p>
 <textarea readonly rows="3" id="address">ADDRESS</textarea>
 <button id="copy">1. Copy private URL</button>
-<a class="btn" href="FAST_URL">2. Download Clipbridge Fast</a>
 <p id="msg"></p>
+<p>On Android, paste the private URL in the Clipbridge app and tap <b>Pair computer</b>. Choose <b>Start automatic receive</b> for hands-free desktop copies.</p>
+<h3>iPhone · Clipbridge Fast</h3>
+<a class="btn" href="FAST_URL">2. Download Clipbridge Fast</a>
 <ol>
 <li>Tap <b>1. Copy private URL</b>.</li>
 <li>Tap <b>2. Download Clipbridge Fast</b>, open it, and paste the URL when prompted, then tap Add Shortcut.</li>
 <li>Go to <b>Settings → Action Button → Shortcut → Clipbridge Fast</b>.</li>
-<li>Copy a test word on Linux. Hold the Action Button, allow the connection, and paste in Notes. Choose Use Omarchy if asked.</li></ol>
+<li>Copy a test word on your computer. Hold the Action Button, allow the connection, and paste in Notes. Choose Use Omarchy for the computer, including Windows or Mac.</li></ol>
 <p>If you have no Action Button, run Clipbridge Fast from Shortcuts. Close this tab after setup.</p>
 <script>
 const box=document.querySelector('#address')
@@ -30,6 +35,6 @@ document.querySelector('#copy').onclick=()=>{
   box.focus();box.select();box.setSelectionRange(0,box.value.length)
   let ok=false
   try{ok=document.execCommand('copy')}catch{}
-  document.querySelector('#msg').textContent=ok?'Copied! Now tap 2. Download Clipbridge Fast.':'Tap the selected URL and choose Copy.'
+  document.querySelector('#msg').textContent=ok?'Copied. Paste into Clipbridge on Android or continue below on iPhone.':'Tap the selected URL and choose Copy.'
 }
 </script>

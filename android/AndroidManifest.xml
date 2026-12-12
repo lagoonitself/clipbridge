@@ -1,0 +1,40 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.clipbridge.android" android:versionCode="1" android:versionName="0.1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <application android:label="Clipbridge" android:icon="@drawable/bridge"
+        android:allowBackup="false" android:usesCleartextTraffic="true"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".Setup" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name=".SyncActivity" android:exported="false"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
+            android:launchMode="singleTask" android:taskAffinity="io.clipbridge.android.sync"
+            android:excludeFromRecents="true" android:noHistory="true"
+            android:configChanges="orientation|screenSize|keyboardHidden"/>
+        <service android:name=".Receiver" android:exported="false" android:foregroundServiceType="connectedDevice"/>
+        <service android:name=".SyncTile" android:exported="true"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:icon="@drawable/sync" android:label="Send to computer">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE"/>
+            </intent-filter>
+        </service>
+        <receiver android:name=".SyncWidget" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget"/>
+        </receiver>
+        <provider android:name=".Pictures" android:authorities="io.clipbridge.android.pictures"
+            android:exported="false" android:grantUriPermissions="true"/>
+    </application>
+</manifest>

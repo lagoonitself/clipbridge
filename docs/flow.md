@@ -1,4 +1,6 @@
-# First run and everyday use
+# First run and everyday use on Linux and iPhone
+
+For Windows, Mac or Android see the [cross-platform setup guide](../README.md).
 
 ## Pair once
 
@@ -8,7 +10,7 @@ sequenceDiagram
     participant L as Linux
     participant P as iPhone
     You->>L: Connect both devices to Tailscale and run ./clipbridge install
-    L-->>You: List iOS peers
+    L-->>You: List iOS and Android peers
     You->>L: Select your iPhone
     L-->>You: Show a setup QR valid for 15 minutes
     You->>P: Scan with Camera and open Safari

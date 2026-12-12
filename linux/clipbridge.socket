@@ -1,5 +1,5 @@
 [Unit]
-Description=Clipbridge listener for the paired iPhone
+Description=Clipbridge listener for the paired phone
 PartOf=graphical-session.target
 
 [Socket]

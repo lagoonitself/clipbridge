@@ -1,5 +1,5 @@
 [Unit]
-Description=Clipbridge iPhone clipboard sync via Tailscale
+Description=Clipbridge phone clipboard sync via Tailscale
 PartOf=clipbridge.socket graphical-session.target
 Requires=clipbridge.socket
 After=clipbridge.socket

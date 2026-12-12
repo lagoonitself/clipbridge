@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
 Name=Clipbridge
-Comment[da]=Kontrollér synkronisering med iPhone via Tailscale
-Comment=Check iPhone clipboard sync over Tailscale
+Comment[da]=Kontrollér synkronisering med telefonen via Tailscale
+Comment=Check phone clipboard sync over Tailscale
 Exec=clipbridge
 Icon=clipbridge
 Terminal=false

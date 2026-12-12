@@ -1,0 +1,4 @@
+<ImageButton xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/sync" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:src="@drawable/bridge" android:background="@android:color/transparent"
+    android:scaleType="fitCenter" android:padding="4dp" android:contentDescription="Send clipboard to computer"/>

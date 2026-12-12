@@ -134,7 +134,7 @@ class Sync:
                     raise ValueError("Empty push")
                 write_desktop(phone_bytes)
                 self._save(phone_id, phone_id)
-                print("iPhone to Omarchy", flush=True)
+                print("iPhone to desktop", flush=True)
                 return dict(action="done")
             return dict(action="upload", revision=revision)
 
@@ -142,10 +142,10 @@ class Sync:
             raise ValueError("Empty desktop pull")
         if desktop_kind == "text":
             self._save(desktop_id, desktop_id)
-            print("Omarchy to iPhone", flush=True)
+            print("desktop to iPhone", flush=True)
             return dict(action="copy", text=desktop_bytes.decode())
         pull_id = self._stage_pull(desktop_bytes, desktop_id)
-        print("Omarchy to iPhone (staged)", flush=True)
+        print("desktop to iPhone (staged)", flush=True)
         return dict(action="download", id=pull_id)
 
     def push_v2(self, raw_bytes, phone_hash, revision, read_desktop, write_desktop):
@@ -157,10 +157,10 @@ class Sync:
         if revision != self._revision(desktop_id, phone_id):
             raise ValueError("Stale revision")
         png_bytes = images.to_wayland_png(raw_bytes)
-        write_desktop(png_bytes)
-        new_desktop_id = self.digest(png_bytes)
+        stored = write_desktop(png_bytes)
+        new_desktop_id = self.digest(stored if isinstance(stored, bytes) else png_bytes)
         self._save(new_desktop_id, phone_id)
-        print("iPhone to Omarchy (image)", flush=True)
+        print("iPhone to desktop (image)", flush=True)
         return dict(action="done")
 
     def pull_v2(self, pull_id):
@@ -170,7 +170,7 @@ class Sync:
             raise ValueError("Unknown or expired pull id")
         wire_bytes, wire_mime, desktop_id, _ = entry
         self._save(desktop_id, self.last_phone or desktop_id)
-        print("Omarchy to iPhone (image)", flush=True)
+        print("desktop to iPhone (image)", flush=True)
         return wire_bytes, wire_mime
 
     def ack_v2(self, phone_hash):
@@ -222,8 +222,8 @@ class Sync:
         print(
             {
                 "equal": "Already identical",
-                "push": "iPhone to Omarchy",
-                "pull": "Omarchy to iPhone",
+                "push": "iPhone to desktop",
+                "pull": "desktop to iPhone",
             }[mode],
             flush=True,
         )
