@@ -7,7 +7,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: |
@@ -23,7 +23,7 @@ jobs:
     container: archlinux:base
     steps:
       - run: pacman -Syu --noconfirm --needed git base-devel cmake qt6-base qt6-declarative qt6-svg python ttf-dejavu
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - run: |
