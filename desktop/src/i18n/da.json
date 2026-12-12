@@ -1,0 +1,17 @@
+{
+  "Checking connection…": "Kontrollerer forbindelsen…",
+  "Ready to sync": "Klar til synkronisering",
+  "Listener unavailable": "Tjenesten er utilgængelig",
+  "Connect Tailscale": "Tilslut Tailscale",
+  "iPhone offline": "iPhone er offline",
+  "Check failed": "Kontrol mislykkedes",
+  "Copy text or an image on either device, hold the iPhone Action Button, then paste on the other device.": "Kopiér tekst eller et billede på en enhed, hold handlingsknappen på iPhone nede, og indsæt på den anden enhed.",
+  "Open Tailscale on your iPhone and connect.": "Åbn Tailscale på din iPhone, og opret forbindelse.",
+  "Check Tailscale on this computer.": "Kontrollér Tailscale på denne computer.",
+  "Checking Tailscale and the clipboard listener.": "Kontrollerer Tailscale og udklipsholderen.",
+  "Check the Clipbridge socket and your desktop session.": "Kontrollér Clipbridge-soklen og din session.",
+  "Starts at login · Safe to close this window": "Starter ved login · Du kan lukke vinduet",
+  "Check again": "Kontrollér igen",
+  "Show or hide the shortcuts": "Vis eller skjul genvejene",
+  "Quit": "Afslut"
+}

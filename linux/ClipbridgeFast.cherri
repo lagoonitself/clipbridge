@@ -1,0 +1,108 @@
+#include 'actions/sharing'
+#include 'actions/web'
+#include 'actions/text'
+#include 'actions/images'
+#include 'actions/crypto'
+
+#question pairing "Paste your private Clipbridge URL." ""
+const endpoint = text(pairing)
+const inputClip = getClipboard()
+const clipType = typeOf(inputClip)
+@kind = "{clipType}"
+@isImage = "no"
+@imgHash = ""
+@textPayload = ""
+
+if @kind == "Image" || @kind == "Photo" || @kind == "File" || @kind == "Media" {
+    const pictures = getImages(inputClip)
+    if !pictures {
+        alert("Copy one photo, screenshot, or some text first.")
+        stop()
+    }
+    const picture = getFirstItem(pictures)
+    const computedHash = hash(picture, "SHA256")
+    @imgHash = "{computedHash}"
+    @isImage = "yes"
+    const checkImg = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{@imgHash}","mode":"sync"}, {"X-Op":"check"})
+    @result = getDictionary(checkImg)
+} else {
+    const txt = getText(inputClip)
+    @textPayload = "{txt}"
+    const checkTxt = jsonRequest("{endpoint}", "POST", {"kind":"text","text":"{@textPayload}","mode":"sync"}, {"X-Op":"check"})
+    @result = getDictionary(checkTxt)
+}
+
+const act0 = getValue(@result, "action")
+@action = "{act0}"
+const rev0 = getValue(@result, "revision")
+@rev = "{rev0}"
+
+if @action == "choose" {
+    menu "Which clipboard should both devices use?" {
+        item "Use Omarchy":
+            if @isImage == "yes" {
+                const pullImg = jsonRequest("{endpoint}", "POST", {"kind":"image","hash":"{@imgHash}","mode":"pull","revision":"{@rev}"}, {"X-Op":"check"})
+                @result = getDictionary(pullImg)
+            } else {
+                const pullTxt = jsonRequest("{endpoint}", "POST", {"kind":"text","text":"{@textPayload}","mode":"pull","revision":"{@rev}"}, {"X-Op":"check"})
+                @result = getDictionary(pullTxt)
+            }
+            const actPull = getValue(@result, "action")
+            @action = "{actPull}"
+        item "Use iPhone":
+            if @isImage == "yes" {
+                @action = "upload"
+            } else {
+                const pushTxt = jsonRequest("{endpoint}", "POST", {"kind":"text","text":"{@textPayload}","mode":"push","revision":"{@rev}"}, {"X-Op":"check"})
+                @result = getDictionary(pushTxt)
+                const actPush = getValue(@result, "action")
+                @action = "{actPush}"
+            }
+    }
+}
+
+if @action == "upload" {
+    const upPictures = getImages(inputClip)
+    const upPicture = getFirstItem(upPictures)
+    const ext = getImageDetail(upPicture, "File Extension")
+    @extStr = "{ext}"
+    if @extStr == "png" || @extStr == "PNG" || @extStr == "jpg" || @extStr == "JPG" || @extStr == "jpeg" || @extStr == "JPEG" {
+        const upRaw = fileRequest("{endpoint}", "POST", upPicture, {"X-Op":"push","X-Hash":"{@imgHash}","X-Revision":"{@rev}"})
+        @result = getDictionary(upRaw)
+    } else {
+        const jpg = convertToJPEG(upPicture, 0.85, false)
+        const upJpg = fileRequest("{endpoint}", "POST", jpg, {"X-Op":"push","X-Hash":"{@imgHash}","X-Revision":"{@rev}"})
+        @result = getDictionary(upJpg)
+    }
+    const actUp = getValue(@result, "action")
+    @action = "{actUp}"
+}
+
+if @action == "download" {
+    const pullId = getValue(@result, "id")
+    @dlId = "{pullId}"
+    const downloaded = downloadURL("{endpoint}", {"X-Op":"pull","X-Id":"{@dlId}"})
+    const received = getImages(downloaded)
+    if !received {
+        alert("Could not read the image from Omarchy.")
+        stop()
+    }
+    const imageItem = getFirstItem(received)
+    setClipboard(imageItem)
+    const afterClip = getClipboard()
+    const afterPics = getImages(afterClip)
+    if afterPics {
+        const afterPic = getFirstItem(afterPics)
+        const afterHash = hash(afterPic, "SHA256")
+        const ackResp = jsonRequest("{endpoint}", "POST", {"hash":"{afterHash}"}, {"X-Op":"ack"})
+    }
+    @action = "done"
+} else if @action == "copy" {
+    const content = getValue(@result, "text")
+    setClipboard(content)
+    @action = "done"
+}
+
+if @action != "done" {
+    alert("Sync failed. Check Tailscale or try again.")
+}

@@ -1,0 +1,14 @@
+[Unit]
+Description=Clipbridge iPhone clipboard sync via Tailscale
+PartOf=clipbridge.socket graphical-session.target
+Requires=clipbridge.socket
+After=clipbridge.socket
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/clipbridge/bridge.py
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0

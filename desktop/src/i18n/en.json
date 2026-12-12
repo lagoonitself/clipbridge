@@ -1,0 +1,17 @@
+{
+  "Checking connection…": "Checking connection…",
+  "Ready to sync": "Ready to sync",
+  "Listener unavailable": "Listener unavailable",
+  "Connect Tailscale": "Connect Tailscale",
+  "iPhone offline": "iPhone offline",
+  "Check failed": "Check failed",
+  "Copy text or an image on either device, hold the iPhone Action Button, then paste on the other device.": "Copy text or an image on either device, hold the iPhone Action Button, then paste on the other device.",
+  "Open Tailscale on your iPhone and connect.": "Open Tailscale on your iPhone and connect.",
+  "Check Tailscale on this computer.": "Check Tailscale on this computer.",
+  "Checking Tailscale and the clipboard listener.": "Checking Tailscale and the clipboard listener.",
+  "Check the Clipbridge socket and your desktop session.": "Check the Clipbridge socket and your desktop session.",
+  "Starts at login · Safe to close this window": "Starts at login · Safe to close this window",
+  "Check again": "Check again",
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "Quit": "Quit"
+}

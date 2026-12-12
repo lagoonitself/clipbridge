@@ -1,0 +1,11 @@
+[Unit]
+Description=Clipbridge listener for the paired iPhone
+PartOf=graphical-session.target
+
+[Socket]
+ListenStream=@HOST@:8732
+FreeBind=yes
+Backlog=16
+
+[Install]
+WantedBy=graphical-session.target

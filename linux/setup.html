@@ -1,0 +1,35 @@
+<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clipbridge Fast</title>
+<style>
+body{font:17px/1.5 -apple-system,system-ui,sans-serif;background:#0e1518;color:#f3f7f8;padding:24px 16px;max-width:480px;margin:0 auto}
+h2{margin:0 0 8px}
+p{color:#9eb7be;margin:0 0 18px}
+textarea{width:100%;padding:12px;border:1px solid #293c42;border-radius:12px;box-sizing:border-box;font:13px/1.4 ui-monospace,monospace;background:#162226;color:#d6ece8;word-break:break-all;margin-bottom:12px}
+button,a.btn{display:block;width:100%;padding:16px;border:0;border-radius:14px;box-sizing:border-box;font-size:17px;font-weight:700;text-align:center;text-decoration:none;margin-bottom:12px}
+button{background:#7ef0c4;color:#0b1a16}
+a.btn{background:#21353b;color:#f3f7f8;border:1px solid #35545d}
+#msg{color:#7ef0c4;min-height:1.4em;font-weight:600}
+ol{padding-left:20px;color:#c3d7dc}
+li{margin-bottom:8px}
+</style>
+<h2>Clipbridge Fast</h2>
+<p>Set up once. Keep your private URL and configured shortcut to yourself.</p>
+<textarea readonly rows="3" id="address">ADDRESS</textarea>
+<button id="copy">1. Copy private URL</button>
+<a class="btn" href="FAST_URL">2. Download Clipbridge Fast</a>
+<p id="msg"></p>
+<ol>
+<li>Tap <b>1. Copy private URL</b>.</li>
+<li>Tap <b>2. Download Clipbridge Fast</b>, open it, and paste the URL when prompted, then tap Add Shortcut.</li>
+<li>Go to <b>Settings → Action Button → Shortcut → Clipbridge Fast</b>.</li>
+<li>Copy a test word on Linux. Hold the Action Button, allow the connection, and paste in Notes. Choose Use Omarchy if asked.</li></ol>
+<p>If you have no Action Button, run Clipbridge Fast from Shortcuts. Close this tab after setup.</p>
+<script>
+const box=document.querySelector('#address')
+document.querySelector('#copy').onclick=()=>{
+  box.focus();box.select();box.setSelectionRange(0,box.value.length)
+  let ok=false
+  try{ok=document.execCommand('copy')}catch{}
+  document.querySelector('#msg').textContent=ok?'Copied! Now tap 2. Download Clipbridge Fast.':'Tap the selected URL and choose Copy.'
+}
+</script>

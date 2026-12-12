@@ -1,0 +1,29 @@
+name: Tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  wayland:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y sway swaybg wl-clipboard qrencode libvips-tools python3-venv
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/pip install 'pillow>=10.1'
+          export PYTHONPATH="$(.venv/bin/python -c 'import site; print(site.getsitepackages()[0])')"
+          tests/run
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    container: archlinux:base
+    steps:
+      - run: pacman -Syu --noconfirm --needed git base-devel cmake qt6-base qt6-declarative qt6-svg python ttf-dejavu
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: desktop/bin/test

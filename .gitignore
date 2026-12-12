@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+*.log
+*.tmp
+*.pem
+key
+devices.json
+pairing.json
+vendor/
+build/
+*_unsigned.shortcut
+.ruff_cache/

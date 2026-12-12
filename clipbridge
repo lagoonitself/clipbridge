@@ -1,0 +1,182 @@
+#!/usr/bin/python3
+"""Manage the local Clipbridge installation from the checkout."""
+
+import argparse
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "linux"
+sys.path.insert(0, str(SRC))
+import devices
+
+APP = Path.home() / ".local/share/clipbridge"
+UNITS = Path.home() / ".config/systemd/user"
+FILES = (
+    "bridge.py",
+    "devices.py",
+    "sync_clip.py",
+    "images.py",
+    "status.py",
+    "setup.html",
+    "ClipbridgeFast.shortcut",
+)
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, **kwargs)
+
+
+def ctl(*args):
+    run("systemctl", "--user", *args)
+
+
+def choose(state, selected):
+    if state.get("BackendState") != "Running":
+        raise ValueError("Connect Tailscale on Linux first.")
+    host = devices.address(next((ip for ip in state["Self"]["TailscaleIPs"] if ":" not in ip), ""))
+    peers = [
+        (devices.address(ip), peer)
+        for peer in state.get("Peer", {}).values()
+        if peer.get("OS", "").lower() == "ios"
+        for ip in peer["TailscaleIPs"]
+        if ":" not in ip
+    ]
+    if not peers:
+        raise ValueError("No iOS peers found. Connect your phone to the same tailnet.")
+    if not selected:
+        for i, (ip, peer) in enumerate(peers, 1):
+            print(
+                i,
+                ascii(peer.get("DNSName") or peer.get("HostName")),
+                ip,
+                "online" if peer.get("Online") else "offline",
+            )
+        number = int(input("Enter the number of your iPhone: "))
+        if not 1 <= number <= len(peers):
+            raise ValueError("Invalid selection")
+        selected = peers[number - 1][0]
+    if selected == host or selected not in [ip for ip, _ in peers]:
+        raise ValueError("Select an iOS peer from your tailnet.")
+    return host, selected
+
+
+def deploy(host, phone):
+    for directory in (APP, UNITS, devices.STATE):
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if devices.CONFIG.exists() and devices.load() != (host, phone):
+        raise ValueError(
+            "Different device pair. Run ./clipbridge uninstall --purge before changing devices."
+        )
+    devices.write_private(devices.CONFIG, dict(host=host, phone=phone))
+    for name in FILES:
+        shutil.copyfile(SRC / name, APP / name)
+    shutil.copyfile(SRC / "clipbridge.service", UNITS / "clipbridge.service")
+    unit = (SRC / "clipbridge.socket").read_text().replace("@HOST@", host)
+    (UNITS / "clipbridge.socket").write_text(unit)
+
+
+def pair():
+    host, _ = devices.load()
+    ctl("start", "clipbridge.socket", "clipbridge.service")
+    nonce = secrets.token_urlsafe(24)
+    url = f"http://{host}:8732/pair/{nonce}"
+    devices.write_private(devices.PAIRING, dict(nonce=nonce, expires=time.time() + 900))
+    print("Scan with your iPhone camera within 15 minutes. Keep this terminal private.", flush=True)
+    run("qrencode", "-t", "ANSIUTF8", "-m", "4", input=url.encode())
+    print("Or open this temporary link on the selected iPhone:", url)
+    print("Copy the private URL on the page, then download and add Clipbridge Fast.")
+
+
+def install(args):
+    for name in ("wl-copy", "wl-paste", "tailscale", "systemctl", "qrencode"):
+        if not shutil.which(name):
+            raise ValueError("Missing dependency: " + name)
+    if not os.getenv("WAYLAND_DISPLAY"):
+        raise ValueError("Run this inside your Wayland desktop.")
+    ctl("is-active", "--quiet", "graphical-session.target")
+    import inspect
+
+    from PIL import ImageOps
+
+    if "in_place" not in inspect.signature(ImageOps.exif_transpose).parameters:
+        raise ValueError("Update python-pillow to 10.1 or newer.")
+    state = json.loads(run("tailscale", "status", "--json", capture_output=True, timeout=10).stdout)
+    old = devices.load() if devices.CONFIG.exists() else None
+    host, phone = choose(state, args.phone or (old and old[1]))
+    if old and old != (host, phone):
+        raise ValueError("Device pair changed. See README for re-pairing.")
+    deploy(host, phone)
+    ctl("import-environment", "WAYLAND_DISPLAY")
+    ctl("daemon-reload")
+    ctl("enable", "clipbridge.socket")
+    ctl("restart", "clipbridge.socket")
+    ctl("start", "clipbridge.service")
+    time.sleep(0.4)
+    ctl("is-active", "--quiet", "clipbridge.service")
+    print("Clipbridge installed. Sync starts at login.")
+    if not old:
+        pair()
+    else:
+        print("Existing pairing preserved. Run ./clipbridge pair to open setup again.")
+
+
+def uninstall(purge):
+    if not devices.CONFIG.exists():
+        raise ValueError("No installation managed by this checkout found.")
+    ctl("disable", "--now", "clipbridge.socket")
+    for name in ("clipbridge.service", "clipbridge.socket"):
+        (UNITS / name).unlink(missing_ok=True)
+    ctl("daemon-reload")
+    for name in FILES:
+        (APP / name).unlink(missing_ok=True)
+    devices.PAIRING.unlink(missing_ok=True)
+    if purge:
+        for name in ("key", "last", "last.phone", "devices.json"):
+            (devices.STATE / name).unlink(missing_ok=True)
+    print("Service removed. Pairing", "deleted." if purge else "retained.")
+
+
+def main():
+    os.umask(0o077)
+    if os.geteuid() == 0:
+        raise ValueError("Run as your desktop user, without sudo.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("install").add_argument("--phone", help="Tailscale IPv4 of the iPhone")
+    commands.add_parser("pair")
+    commands.add_parser("status")
+    commands.add_parser("uninstall").add_argument("--purge", action="store_true")
+    args = parser.parse_args()
+    if args.command == "install":
+        install(args)
+    elif args.command == "uninstall":
+        uninstall(args.purge)
+    elif args.command == "pair":
+        pair()
+    else:
+        import status
+
+        result = status.status()
+        print(
+            [
+                "Ready to sync",
+                "Listener unavailable",
+                "Connect Tailscale on Linux",
+                "iPhone offline",
+            ][result]
+        )
+        return result
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, OSError, EOFError, subprocess.SubprocessError) as exc:
+        sys.exit(f"Clipbridge: {exc}")
