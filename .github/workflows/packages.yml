@@ -1,0 +1,61 @@
+name: Desktop packages
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: Windows-x64
+          - os: macos-15
+            target: macOS-Apple-Silicon
+          - os: macos-15-intel
+            target: macOS-Intel
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-desktop.txt pyinstaller
+      - run: python tests/host_startup.py
+      - run: python tests/portable.py
+      - run: python packaging/build.py
+      - name: Build and test Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler /Qp packaging\Windows.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $install = Start-Process dist\Clipbridge-Windows-x64-Setup.exe -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru -Wait
+          if ($install.ExitCode) { exit $install.ExitCode }
+          $test = Start-Process "$env:LOCALAPPDATA\Programs\Clipbridge\Clipbridge.exe" -ArgumentList '--smoke-test' -PassThru -Wait
+          exit $test.ExitCode
+      - name: Build and test Mac disk image
+        if: runner.os == 'macOS'
+        run: |
+          mkdir staging
+          mv dist/Clipbridge.app staging/
+          ln -s /Applications staging/Applications
+          codesign --force --deep --sign - staging/Clipbridge.app
+          image="dist/Clipbridge-${{ matrix.target }}.dmg"
+          hdiutil create -volname Clipbridge -srcfolder staging -format UDZO "$image"
+          hdiutil verify "$image"
+          hdiutil attach -nobrowse "$image"
+          codesign --verify --deep --strict /Volumes/Clipbridge/Clipbridge.app
+          /Volumes/Clipbridge/Clipbridge.app/Contents/MacOS/Clipbridge --smoke-test
+          hdiutil detach /Volumes/Clipbridge
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ matrix.target }}
+          path: dist/Clipbridge-${{ matrix.target }}*
+          if-no-files-found: error
+          compression-level: 0

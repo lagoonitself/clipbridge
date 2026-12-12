@@ -34,9 +34,19 @@ def tailnet():
     cli = shutil.which("tailscale")
     if not cli and sys.platform == "darwin":
         cli = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
-    if not cli:
-        raise ValueError("Install Tailscale and put its CLI on PATH.")
-    return json.loads(subprocess.check_output([cli, "status", "--json"], timeout=10))
+    if not cli and sys.platform == "win32":
+        cli = str(
+            Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tailscale/tailscale.exe"
+        )
+    if not cli or not Path(cli).is_file():
+        raise ValueError("Install Tailscale, sign in and reopen Clipbridge.")
+    return json.loads(
+        subprocess.check_output(
+            [cli, "status", "--json"],
+            timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    )
 
 
 def select_pair():
@@ -49,7 +59,9 @@ def select_pair():
     if devices.CONFIG.exists():
         old = devices.load()
         if old[0] != host or old[1] not in dict(peers):
-            raise ValueError("Saved pair unavailable. Check Tailscale or run host.py --reset.")
+            raise ValueError(
+                "Saved pair unavailable. Check Tailscale or choose Forget all devices at startup."
+            )
         return old
     labels = [f"{ip}   {peer.get('HostName', '')} ({peer['OS']})" for ip, peer in peers]
     choice, ok = QInputDialog.getItem(
@@ -116,7 +128,9 @@ def invite(dialog, server, host, phone):
             devices.write_private(devices.STATE / "desktops.json", server.desktops)
             server.invites[ip] = time.monotonic() + 120
         QMessageBox.information(
-            dialog, "Clipbridge", f"Run host.py --join on {ip} and enter {host} within two minutes."
+            dialog,
+            "Clipbridge",
+            f"Choose Join a computer in Clipbridge on {ip} and enter {host} within two minutes.",
         )
 
 
@@ -171,9 +185,41 @@ def window(host, phone, first_run, server=None):
     return dialog
 
 
+def packaged_test():
+    for name in ("setup.html", "transfer.html", "ClipbridgeFast.shortcut"):
+        if not Path(bridge.__file__).with_name(name).read_bytes():
+            raise ValueError("Missing bundled resource")
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        devices.PAIRING = Path(folder) / "pairing.json"
+        dialog = window("100.64.0.1", "100.64.0.2", True)
+        if not devices.PAIRING.exists():
+            raise ValueError("Pairing failed")
+        dialog.show()
+        QApplication.processEvents()
+        dialog.close()
+    return 0
+
+
 def main():
     os.umask(0o077)
     app = QApplication([sys.argv[0]])
+    app.setApplicationName("Clipbridge")
+    if sys.argv[1:] == ["--smoke-test"]:
+        return packaged_test()
+    try:
+        return run(app)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        if not getattr(sys, "frozen", False):
+            raise
+        QMessageBox.critical(
+            None, "Clipbridge", f"Check Tailscale and your desktop session.\n{error}"
+        )
+        return 1
+
+
+def run(app):
     if sys.platform not in ("darwin", "win32"):
         raise ValueError("On Linux use ./clipbridge install instead.")
     devices.STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -181,6 +227,20 @@ def main():
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
         raise ValueError("Close the running Clipbridge host first.")
+    if getattr(sys, "frozen", False) and not sys.argv[1:]:
+        options = {
+            "Connect a phone": [],
+            "Host computers only": ["--desktop-only"],
+            "Join a computer": ["--join"],
+            "Forget all devices": ["--reset"],
+        }
+        default = 2 if (devices.STATE / "join.json").exists() and not devices.CONFIG.exists() else 0
+        choice, ok = QInputDialog.getItem(
+            None, "Clipbridge", "Choose how to connect", list(options), default, False
+        )
+        if not ok:
+            return 0
+        sys.argv[1:] = options[choice]
     if sys.argv[1:] == ["--join"]:
         return join(app)
     if sys.argv[1:] == ["--reset"]:
