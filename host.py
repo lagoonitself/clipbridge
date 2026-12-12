@@ -48,13 +48,21 @@ def tailnet():
         )
     if not cli or not Path(cli).is_file():
         raise ValueError("Install Tailscale, sign in and reopen Clipbridge.")
-    return json.loads(
-        subprocess.check_output(
-            [cli, "status", "--json"],
-            timeout=10,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+    # The macOS app bundle binary only acts as the CLI when it detects a shell
+    # (TERM or SHLVL). Launched from Finder neither is set, so it tries to start
+    # a second GUI instead and prints a non-JSON message. Force CLI mode.
+    output = subprocess.check_output(
+        [cli, "status", "--json"],
+        timeout=10,
+        stdin=subprocess.DEVNULL,
+        env=dict(os.environ, TAILSCALE_BE_CLI="1"),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+    try:
+        return json.loads(output)
+    except json.JSONDecodeError:
+        detail = output.decode(errors="replace").strip() or "no output"
+        raise ValueError(f"Tailscale status was unreadable: {detail[:200]}") from None
 
 
 def select_pair():
