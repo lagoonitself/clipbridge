@@ -152,11 +152,10 @@ class Sync:
         phone_id = self._phone_image_id(phone_hash)
         if not revision:
             raise ValueError("Missing upload revision")
-        if revision:
-            _, desktop_bytes = read_desktop()
-            desktop_id = self.digest(desktop_bytes)
-            if revision != self._revision(desktop_id, phone_id):
-                raise ValueError("Stale revision")
+        _, desktop_bytes = read_desktop()
+        desktop_id = self.digest(desktop_bytes)
+        if revision != self._revision(desktop_id, phone_id):
+            raise ValueError("Stale revision")
         png_bytes = images.to_wayland_png(raw_bytes)
         write_desktop(png_bytes)
         new_desktop_id = self.digest(png_bytes)

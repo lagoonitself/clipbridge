@@ -194,7 +194,13 @@ def run(root):
         assert push_bin(small_jpg, h_small, chk9["revision"], chunked=True) == {"action": "done"}
 
         # Corrupt / invalid inputs rejected
-        assert push_bin(b"not an image", sha256(b"not an image")) == {"action": "error"}
+        bad = sha256(b"not an image")
+        check = post_json("check", {"kind": "image", "hash": bad})
+        assert push_bin(b"not an image", bad, check["revision"]) == {"action": "error"}
+        assert push_bin(screenshot, h_shot) == {"action": "error"}
+        put(b"newer", "text/plain")
+        assert push_bin(screenshot, bad, check["revision"]) == {"action": "error"}
+        assert bridge.read_text() == b"newer"
         st_bad, _, _ = pull_bin("nonexistent")
         assert st_bad == 404
 

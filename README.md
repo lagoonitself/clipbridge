@@ -4,7 +4,7 @@ Copy text or a picture on your iPhone or Wayland desktop, hold the iPhone Action
 
 **One button press per transfer.** The shortcut checks what changed when you run it. If both devices have new content, you decide which copy to keep.
 
-[Install on Linux](#1-prepare-linux) · [Set up iPhone](#2-connect-your-iphone) · [Test both directions](#4-try-it) · [Troubleshooting](docs/troubleshooting.md) · [Privacy](SECURITY.md)
+[See the user flow](docs/flow.md) · [Install on Linux](#1-prepare-linux) · [Set up iPhone](#2-connect-your-iphone) · [Test both directions](#4-try-it) · [Troubleshooting](docs/troubleshooting.md) · [Privacy](SECURITY.md)
 
 ## Before you start
 

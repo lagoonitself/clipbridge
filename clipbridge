@@ -100,10 +100,16 @@ def install(args):
             raise ValueError("Missing dependency: " + name)
     if not os.getenv("WAYLAND_DISPLAY"):
         raise ValueError("Run this inside your Wayland desktop.")
-    ctl("is-active", "--quiet", "graphical-session.target")
+    try:
+        ctl("is-active", "--quiet", "graphical-session.target")
+    except subprocess.CalledProcessError:
+        raise ValueError("This desktop needs an active systemd graphical-session.target.") from None
     import inspect
 
-    from PIL import ImageOps
+    try:
+        from PIL import ImageOps
+    except ImportError:
+        raise ValueError("Install python-pillow for /usr/bin/python3 first.") from None
 
     if "in_place" not in inspect.signature(ImageOps.exif_transpose).parameters:
         raise ValueError("Update python-pillow to 10.1 or newer.")
@@ -121,7 +127,7 @@ def install(args):
     time.sleep(0.4)
     ctl("is-active", "--quiet", "clipbridge.service")
     print("Clipbridge installed. Sync starts at login.")
-    if not old:
+    if not old or not devices.PAIRING.exists():
         pair()
     else:
         print("Existing pairing preserved. Run ./clipbridge pair to open setup again.")
@@ -154,6 +160,8 @@ def main():
     commands.add_parser("status")
     commands.add_parser("uninstall").add_argument("--purge", action="store_true")
     args = parser.parse_args()
+    if args.command != "install" and not devices.CONFIG.exists():
+        raise ValueError("Run ./clipbridge install first.")
     if args.command == "install":
         install(args)
     elif args.command == "uninstall":

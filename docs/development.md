@@ -30,3 +30,7 @@ Use `cherri linux/ClipbridgeFast.cherri --skip-sign` to inspect the unsigned wor
 ## Before releasing
 
 Test a clean install with a new pairing. Confirm both directions with Unicode text, an opaque photo and a transparent screenshot. Check a conflict and a repeat press. Reconnect Tailscale, log out and back in, then repeat a sync without opening the app. Check the signed artifact’s import question and network actions before changing the checksum.
+
+## Credits
+
+The Qt shell, theme integration and initial test harness use the Omarchy application templates by David Heinemeier Hansson under the MIT license. The iOS workflow was compiled with Cherri and the blank template was signed through RoutineHub HubSign.
